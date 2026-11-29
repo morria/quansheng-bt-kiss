@@ -11,6 +11,7 @@
 #ifndef BLE_LINK_H
 #define BLE_LINK_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -21,6 +22,10 @@ esp_err_t ble_link_start(bridge_t *bridge);
 
 /* bridge_ops_t.ble_notify */
 int ble_link_op_notify(void *ctx, const uint8_t *data, size_t len);
+
+/* Nordic UART text channel (ACARS lines). notify: 0 sent, <0 try later. */
+bool ble_link_text_subscribed(void);
+int ble_link_text_notify(const uint8_t *data, size_t len);
 
 /* Battery Service level (0..100); no-op unless CONFIG_QBK_BATTERY_ADC. */
 void ble_link_set_battery(uint8_t percent);

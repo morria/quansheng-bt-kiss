@@ -31,6 +31,19 @@ static const ble_uuid128_t UUID_SVC = KTS_UUID128(0x0001);
 static const ble_uuid128_t UUID_TX = KTS_UUID128(0x0002); /* app -> TNC */
 static const ble_uuid128_t UUID_RX = KTS_UUID128(0x0003); /* TNC -> app */
 
+#if CONFIG_QBK_ACARS
+/* Nordic UART Service, 6E40XXXX-B5A3-F393-E0A9-E50E24DCCA9E: any BLE
+ * terminal app shows the ACARS text lines. Writes from the app are ignored. */
+#define NUS_UUID128(id16)                                                 \
+    BLE_UUID128_INIT(0x9e, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0xe0,      \
+                     0x93, 0xf3, 0xa3, 0xb5,                              \
+                     (uint8_t)((id16) & 0xff), (uint8_t)((id16) >> 8),    \
+                     0x40, 0x6e)
+static const ble_uuid128_t UUID_NUS_SVC = NUS_UUID128(0x0001);
+static const ble_uuid128_t UUID_NUS_RX = NUS_UUID128(0x0002); /* app -> us */
+static const ble_uuid128_t UUID_NUS_TX = NUS_UUID128(0x0003); /* us -> app */
+#endif
+
 #if CONFIG_QBK_BLE_REQUIRE_ENCRYPTION
 #define TX_SEC BLE_GATT_CHR_F_WRITE_ENC
 #define RX_SEC BLE_GATT_CHR_F_READ_ENC
@@ -44,6 +57,8 @@ static struct {
     uint16_t conn;
     uint16_t h_rx;
     uint16_t h_batt;
+    uint16_t h_nus_tx;
+    volatile bool nus_subscribed;
     uint8_t own_addr_type;
     uint8_t battery;
 } s = { .conn = BLE_HS_CONN_HANDLE_NONE, .battery = 100 };
@@ -88,6 +103,18 @@ static int kiss_access(uint16_t conn, uint16_t attr,
     return BLE_ATT_ERR_UNLIKELY;
 }
 
+#if CONFIG_QBK_ACARS
+static int nus_access(uint16_t conn, uint16_t attr,
+                      struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn;
+    (void)attr;
+    (void)ctxt;
+    (void)arg;
+    return 0; /* receive-only service: accept and drop writes */
+}
+#endif
+
 #if CONFIG_QBK_BATTERY_ADC
 static int batt_access(uint16_t conn, uint16_t attr,
                        struct ble_gatt_access_ctxt *ctxt, void *arg)
@@ -126,6 +153,28 @@ static const struct ble_gatt_svc_def gatt_svcs[] = {
                 { 0 },
             },
     },
+#if CONFIG_QBK_ACARS
+    {
+        .type = BLE_GATT_SVC_TYPE_PRIMARY,
+        .uuid = &UUID_NUS_SVC.u,
+        .characteristics =
+            (struct ble_gatt_chr_def[]){
+                {
+                    .uuid = &UUID_NUS_RX.u,
+                    .access_cb = nus_access,
+                    .flags = BLE_GATT_CHR_F_WRITE |
+                             BLE_GATT_CHR_F_WRITE_NO_RSP,
+                },
+                {
+                    .uuid = &UUID_NUS_TX.u,
+                    .access_cb = nus_access,
+                    .flags = BLE_GATT_CHR_F_NOTIFY,
+                    .val_handle = &s.h_nus_tx,
+                },
+                { 0 },
+            },
+    },
+#endif
 #if CONFIG_QBK_BATTERY_ADC
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -176,6 +225,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "phone disconnected (reason 0x%x)",
                  event->disconnect.reason);
         s.conn = BLE_HS_CONN_HANDLE_NONE;
+        s.nus_subscribed = false;
         bridge_set_ble_connected(s.bridge, false);
         advertise();
         break;
@@ -196,6 +246,10 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             ESP_LOGI(TAG, "RX notifications %s",
                      event->subscribe.cur_notify ? "on" : "off");
             bridge_set_ble_subscribed(s.bridge, event->subscribe.cur_notify);
+        } else if (event->subscribe.attr_handle == s.h_nus_tx) {
+            ESP_LOGI(TAG, "text (UART) notifications %s",
+                     event->subscribe.cur_notify ? "on" : "off");
+            s.nus_subscribed = event->subscribe.cur_notify;
         }
         break;
 
@@ -293,6 +347,24 @@ int ble_link_op_notify(void *ctx, const uint8_t *data, size_t len)
         return -1; /* out of mbufs: the bridge keeps the bytes and retries */
     }
     return ble_gatts_notify_custom(conn, s.h_rx, om) == 0 ? 0 : -1;
+}
+
+bool ble_link_text_subscribed(void)
+{
+    return s.nus_subscribed;
+}
+
+int ble_link_text_notify(const uint8_t *data, size_t len)
+{
+    uint16_t conn = s.conn;
+    if (conn == BLE_HS_CONN_HANDLE_NONE || !s.nus_subscribed) {
+        return -1;
+    }
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(data, (uint16_t)len);
+    if (om == NULL) {
+        return -1;
+    }
+    return ble_gatts_notify_custom(conn, s.h_nus_tx, om) == 0 ? 0 : -1;
 }
 
 void ble_link_set_battery(uint8_t percent)

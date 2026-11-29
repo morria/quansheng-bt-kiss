@@ -29,7 +29,7 @@ are not yet tested; see [Open questions](#open-questions).
 | `firmware/components/kiss_core/` | Pure C: KISS codec, SPSC ring buffer, MTU chunking, the byte pump. No ESP-IDF calls, so it is unit tested on the Mac |
 | `firmware/main/` | `usb_link` (USB host + recovery), `ble_link` (NimBLE GATT), LED, power |
 | `test/host/` | C unit tests (CMake, ASan/UBSan) |
-| `test/tools/` | Python bench tools: `ble_tnc.py` (pretend phone), `radio_serial.py` (radio's USB port directly), pytest |
+| `test/tools/` | Python bench tools: `ble_tnc.py` (pretend phone), `radio_serial.py` (radio's USB port directly), `acars_web_mock.py` (ACARS page with sample data), pytest |
 | `enclosure/` | OpenSCAD case, STLs, [wiring, power design and BOM](enclosure/README.md) |
 
 ## Architecture
@@ -87,6 +87,56 @@ only; long flash = phone only; solid = both; flicker = traffic.
 Every 15 s the firmware logs counters on UART0 (pads D6/D7, 115200):
 frames each way, drops, USB opens/errors/recoveries/reopens.
 
+## ACARS mode
+
+The same bridge can show aircraft ACARS messages on the phone. The decoding
+is done by F4HWN's **ACARS RX** overlay app on the radio; the bridge only
+carries the result.
+
+```
+ UV-K6, ACARS RX app ── USB: SOH..ETX blocks ──► XIAO ESP32S3 ──► Wi-Fi page  http://192.168.4.1/
+ (AM, e.g. 131.550 MHz)                                        └─► BLE text lines (Nordic UART)
+```
+
+**Radio side (not built or flashed yet).** Stock ACARS RX is screen-only. A
+small patch makes it write each block that passed its checksum to USB, as it
+was on the air with parity cleared: `SOH mode address[7] ack label[2]
+block-id [STX text] ETX|ETB`. The patch is on the local branch
+`acars-usb-output` of `/Users/asm/d/uv-k1-k5v3-firmware-custom` (ACARS RX
+0.3). ACARS RX 0.2 is 3564 of 4096 bytes; a clang estimate puts the patch at
+about 65 bytes. Building it needs `arm-none-eabi-gcc` or the repo's Docker
+image, neither of which is set up on this Mac. Installing the app on the
+radio goes through UV Studio.
+
+**Bridge side (builds; not flashed).** `QBK_ACARS` (on by default):
+
+- Every byte from the radio also goes to an ACARS block parser
+  (`kiss_core/acars.c`). KISS traffic is ignored by it and ACARS blocks are
+  ignored by KISS, so there is no mode switch: run KISS TNC or ACARS RX on
+  the radio and the bridge follows.
+- The last 32 messages are kept in RAM.
+- **Wi-Fi:** access point `W2ASM-ACARS` (open by default; set
+  `QBK_WIFI_AP_PASSWORD` for WPA2). Join it and open `http://192.168.4.1/`.
+  The page polls every 2 s, newest on top, with a filter box. Optional:
+  `QBK_WIFI_STA_SSID` also joins your home network; the address it gets is
+  in `/api/status` and the UART log.
+- **BLE:** a Nordic UART service sends one text line per message, so any BLE
+  terminal app works (connect by name; the advertisement still carries only
+  the KISS service UUID).
+- **Wi-Fi turns off while a KISS app is connected** over BLE and back on
+  when it leaves, so APRS use doesn't pay for the access point.
+
+Work on the page without hardware:
+`test/tools/.venv/bin/python test/tools/acars_web_mock.py`, then open
+`http://127.0.0.1:8642/`. It serves invented sample messages.
+
+Unknowns: the patched overlay has never been built; the block format is
+therefore tested only against my reading of the app's source; Wi-Fi and BLE
+share one radio and their coexistence here is untested; the access point
+roughly doubles the ESP32's current draw; the label descriptions on the page
+are a short list from memory, not an authoritative table; frequency and
+signal level are not sent by the radio.
+
 ## Build
 
 ### Host tests (Mac, no hardware)
@@ -97,7 +147,7 @@ cmake --build test/host/build
 ctest --test-dir test/host/build --output-on-failure
 ```
 
-Four suites: KISS framing and escaping (including truncated frames, bad
+Five suites: ACARS block parsing, store and JSON; KISS framing and escaping (including truncated frames, bad
 escapes, overflow), the ring buffer (including a two-thread SPSC run of 2 M
 bytes), MTU chunking (a worst-case frame split and reassembled at every MTU
 from 23 to 517), and the pump end to end with mock USB/BLE.

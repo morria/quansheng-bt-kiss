@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ACARS · K6 bridge</title>
+<style>
+/* Served from the bridge's own access point: no internet, so no web fonts
+   and no libraries. One column, newest message on top. */
+:root {
+  --bg: #f3f5f7; --card: #ffffff; --ink: #15202b; --muted: #5b6875;
+  --line: #d5dce3; --accent: #0b6bcb; --down: #0b6bcb; --up: #9a5b00;
+  --ok: #1a7f4b; --bad: #b3261e; --chip: #e8eef4;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1419; --card: #18202a; --ink: #e7ecf1; --muted: #93a1af;
+    --line: #2b3643; --accent: #6db3ff; --down: #6db3ff; --up: #f0b45a;
+    --ok: #5bd197; --bad: #ff8a80; --chip: #222d3a;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  padding: 0 max(12px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+header {
+  position: sticky; top: 0; z-index: 2; background: var(--bg);
+  padding: calc(10px + env(safe-area-inset-top)) 0 10px;
+  display: flex; flex-direction: column; gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+h1 { font-size: 1.15rem; margin: 0; font-weight: 650; }
+.state { font-size: .85rem; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
+.count { margin-left: auto; font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tools { display: flex; gap: 8px; }
+input[type=search] {
+  flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--card); color: var(--ink);
+}
+button {
+  font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--card); color: var(--ink);
+}
+button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+main { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; max-width: 760px; margin: 0 auto; }
+header > * { max-width: 760px; width: 100%; margin: 0 auto; }
+.msg { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.reg { font-weight: 650; font-size: 1.05rem; letter-spacing: .01em; }
+.flight { color: var(--muted); }
+.dir { font-size: .8rem; font-weight: 600; }
+.dir.down { color: var(--down); } .dir.up { color: var(--up); }
+.time { margin-left: auto; color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: .8rem; color: var(--muted); }
+.chip { background: var(--chip); border-radius: 6px; padding: 1px 7px; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+pre {
+  margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+pre:empty { display: none; }
+.empty { color: var(--muted); padding: 28px 4px; text-align: center; }
+.empty b { color: var(--ink); display: block; margin-bottom: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>ACARS</h1>
+    <span class="state"><span class="dot" id="dot"></span><span id="state">Connecting…</span></span>
+    <span class="count" id="count"></span>
+  </div>
+  <div class="tools">
+    <input type="search" id="filter" placeholder="Filter: tail number, flight, label, text" autocomplete="off" autocapitalize="characters">
+    <button id="pause" aria-pressed="false">Pause</button>
+  </div>
+</header>
+<main id="list">
+  <div class="empty" id="empty"><b>No messages yet</b>On the radio: an AM channel on an ACARS frequency (131.550 MHz in the US), then launch ACARS RX. Messages appear here as the radio decodes them.</div>
+</main>
+<script>
+(function () {
+  "use strict";
+  var LABELS = {
+    "Q0": "link test", "_d": "no information (ack)", "SA": "media advisory",
+    "H1": "message to/from terminal", "MA": "MIAM", "5Z": "airline designated",
+    "A6": "ATS, ARINC 622", "AA": "ATS, ARINC 622", "B6": "ATS, ARINC 622",
+    "BA": "ATS, ARINC 622", "10": "airline defined", "80": "airline defined",
+    "QA": "out report", "QB": "off report", "QC": "on report", "QD": "in report",
+    "Q1": "departure/arrival report", "Q2": "ETA report", "5U": "weather request",
+    "C1": "uplink to cockpit printer", "RA": "command response uplink"
+  };
+  var MAX = 300;
+  var since = 0, total = 0, paused = false, failures = 0;
+  var list = document.getElementById("list");
+  var empty = document.getElementById("empty");
+  var dot = document.getElementById("dot");
+  var state = document.getElementById("state");
+  var count = document.getElementById("count");
+  var filter = document.getElementById("filter");
+  var pauseBtn = document.getElementById("pause");
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function clock(d) {
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+  function matches(card, q) {
+    return !q || card.dataset.hay.indexOf(q) !== -1;
+  }
+  function applyFilter() {
+    var q = filter.value.trim().toUpperCase();
+    var cards = list.querySelectorAll(".msg");
+    for (var i = 0; i < cards.length; i++) cards[i].hidden = !matches(cards[i], q);
+  }
+  function add(m, now) {
+    var when = new Date(Date.now() - (now - m.t));
+    var card = el("article", "msg");
+    var head = el("div", "head");
+    head.appendChild(el("span", "reg", m.reg || "(no address)"));
+    if (m.flight) head.appendChild(el("span", "flight", m.flight));
+    head.appendChild(el("span", "dir " + m.dir, m.dir === "down" ? "↓ from aircraft" : "↑ to aircraft"));
+    head.appendChild(el("time", "time", clock(when)));
+    card.appendChild(head);
+    var meta = el("div", "meta");
+    meta.appendChild(el("span", "chip", m.label));
+    if (LABELS[m.label]) meta.appendChild(el("span", null, LABELS[m.label]));
+    meta.appendChild(el("span", null, "block " + m.blk + (m.more ? ", continues" : "")));
+    if (m.msn) meta.appendChild(el("span", null, "msg " + m.msn));
+    card.appendChild(meta);
+    card.appendChild(el("pre", null, m.text));
+    card.dataset.hay = [m.reg, m.flight, m.label, m.msn, m.text].join(" ").toUpperCase();
+    card.hidden = !matches(card, filter.value.trim().toUpperCase());
+    list.insertBefore(card, list.firstChild);
+    var cards = list.querySelectorAll(".msg");
+    for (var i = MAX; i < cards.length; i++) list.removeChild(cards[i]);
+  }
+  function setState(ok, text) {
+    dot.className = "dot " + (ok === true ? "ok" : ok === false ? "bad" : "");
+    state.textContent = text;
+  }
+  function poll() {
+    if (paused) return;
+    fetch("/api/messages?since=" + since, { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (j) {
+        failures = 0;
+        for (var i = 0; i < j.messages.length; i++) {
+          var m = j.messages[i];
+          if (m.seq <= since) continue;
+          since = m.seq; total++;
+          add(m, j.now);
+        }
+        if (total) empty.hidden = true;
+        count.textContent = total ? total + " received" : "";
+      })
+      .catch(function () {
+        if (++failures >= 2) setState(false, "Bridge not answering");
+      });
+  }
+  function status() {
+    fetch("/api/status", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (s) {
+        if (failures) return;
+        setState(s.radio ? true : null, s.radio ? "Radio connected" : "No radio on USB");
+      })
+      .catch(function () {});
+  }
+  filter.addEventListener("input", applyFilter);
+  pauseBtn.addEventListener("click", function () {
+    paused = !paused;
+    pauseBtn.setAttribute("aria-pressed", String(paused));
+    pauseBtn.textContent = paused ? "Resume" : "Pause";
+    if (!paused) poll();
+  });
+  poll(); status();
+  setInterval(poll, 2000);
+  setInterval(status, 5000);
+})();
+</script>
+</body>
+</html>

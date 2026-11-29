@@ -14,11 +14,14 @@
 #include "nvs_flash.h"
 #include "sdkconfig.h"
 
+#include "acars_hub.h"
 #include "ble_link.h"
+#include "chunker.h"
 #include "bridge.h"
 #include "led.h"
 #include "power.h"
 #include "usb_link.h"
+#include "wifi_web.h"
 
 static const char *TAG = "app";
 static bridge_t s_bridge;
@@ -58,6 +61,49 @@ static void log_stats(void)
              (unsigned long)power_battery_mv());
 }
 
+#if CONFIG_QBK_ACARS
+/* Bridge task: send new ACARS messages as text lines to a BLE terminal, and
+ * keep Wi-Fi off while a KISS app is using the bridge. */
+static bool acars_poll(void)
+{
+    static uint32_t cursor;
+    static bool was_subscribed;
+    static char line[ACARS_LINE_MAX];
+    static size_t line_len, line_off;
+
+    bool kiss_app = atomic_load(&s_bridge.ble_subscribed);
+    if (wifi_web_enabled() == kiss_app) {
+        wifi_web_set_enabled(!kiss_app);
+    }
+
+    bool sub = ble_link_text_subscribed();
+    if (sub && !was_subscribed) {
+        cursor = acars_hub_last_seq();   /* only messages from now on */
+        line_len = line_off = 0;
+    }
+    was_subscribed = sub;
+    if (!sub) {
+        return false;
+    }
+    if (line_off >= line_len) {
+        static acars_msg_t msg;
+        if (!acars_hub_next(cursor, &msg)) {
+            return false;
+        }
+        cursor = msg.seq;
+        line_len = acars_line(&msg, line, sizeof line);
+        line_off = 0;
+    }
+    size_t chunk = chunk_size_for_mtu((uint16_t)atomic_load(&s_bridge.mtu));
+    size_t n = chunk_len_at(line_len, chunk, line_off);
+    if (ble_link_text_notify((const uint8_t *)line + line_off, n) != 0) {
+        return false;                    /* retried on the next poll */
+    }
+    line_off += n;
+    return true;
+}
+#endif
+
 static void bridge_task(void *arg)
 {
     (void)arg;
@@ -65,6 +111,9 @@ static void bridge_task(void *arg)
     uint32_t last_log = 0;
     while (true) {
         bool did = bridge_poll(&s_bridge);
+#if CONFIG_QBK_ACARS
+        did |= acars_poll();
+#endif
         esp_task_wdt_reset();
         uint32_t t = op_now_ms(NULL);
         if (t - last_log >= 15000) {
@@ -101,9 +150,16 @@ void app_main(void)
     bridge_init(&s_bridge, &ops, &cfg);
 
     led_start(&s_bridge);
+#if CONFIG_QBK_ACARS
+    acars_hub_init();
+#endif
     ESP_ERROR_CHECK(ble_link_start(&s_bridge));
     ESP_ERROR_CHECK(usb_link_start(&s_bridge));
     power_start(&s_bridge);
+#if CONFIG_QBK_ACARS
+    /* Not fatal: the KISS bridge works without the web page. */
+    ESP_ERROR_CHECK_WITHOUT_ABORT(wifi_web_start(&s_bridge));
+#endif
 
     ESP_LOGI(TAG, "\"%s\" up (reset reason %d)", CONFIG_QBK_BLE_NAME,
              (int)esp_reset_reason());

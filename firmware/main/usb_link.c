@@ -19,6 +19,7 @@
 #include "usb/cdc_acm_host.h"
 #include "usb/usb_host.h"
 
+#include "acars_hub.h"
 #include "cdc_rx_recovery.h"
 #include "kiss.h"
 
@@ -56,6 +57,9 @@ static struct {
 static bool on_data(const uint8_t *data, size_t len, void *arg)
 {
     bridge_on_usb_rx(arg, data, len);
+#if CONFIG_QBK_ACARS
+    acars_hub_feed(data, len); /* finds ACARS blocks; ignores KISS bytes */
+#endif
     return true;
 }
 

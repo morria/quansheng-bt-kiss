@@ -20,3 +20,9 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
 
 # XIAO ESP32S3: 8 MB flash.
 CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+
+# Wi-Fi + web server for ACARS mode: needs the larger app partition, and
+# software coexistence with BLE (one radio).
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024

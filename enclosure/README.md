@@ -8,6 +8,67 @@ exports of the defaults (62.9 × 54.2 × 10.8 mm outside). **The defaults
 include unmeasured placeholders, so treat the STLs as a fit check, not a
 final print.**
 
+## Compact case (`k6_compact_case.scad`)
+
+![Exploded render of the compact case: cell on one side, XIAO and switch on
+the other, lid with two screws](compact_preview.png)
+
+For the parts in hand: XIAO ESP32S3, **602535** cell (25 × 37 × 6 mm), one
+**SS12F15** slide switch, the stock FPC antenna. Dimensions are the measured
+ones from the Pocket Cat case.
+
+| | Outside size | Files |
+|---|---|---|
+| No boost module | **55.5 × 41.0 × 10.2 mm** | `k6_compact_base.stl`, `k6_compact_lid.stl` |
+| With TPS61023 boost (`boost=true`) | 55.5 × 53.7 × 10.2 mm | `k6_compact_boost_base.stl`, `k6_compact_boost_lid.stl` |
+
+Pocket Cat is 59.2 × 47.2 × 18.9 mm, so this is a little over half the
+thickness and under half the volume.
+
+- One USB-C opening on one end, the switch knob on the other. Nothing else
+  protrudes.
+- Cell and electronics sit side by side so the case stays 10 mm thin. The
+  antenna goes in a recess in the lid over the electronics, not over the
+  cell.
+- **Two M3 × 8 screws** (M3 × 6 also fits; × 10 is too long) through the lid
+  into 2.5 mm pilot holes: the screws cut their own thread in the plastic.
+  Countersunk heads sit flush; pan heads sit in the countersink, about 2 mm
+  proud. The bosses stand in a 6.4 mm wire channel between the two bays,
+  which is what makes the case 55 mm wide instead of 50.
+- The XIAO goes in nose first through the USB opening, then the back is
+  pressed down past a snap tab. No lid pressure is needed to hold it.
+- The switch frame hangs on two pegs through its mounting holes (the second
+  peg is a lozenge so a pitch error doesn't matter) and is fixed with a drop
+  of CA glue.
+- The antenna covers the lid over the board, so the LEDs can't shine through
+  the lid. The end wall is thinned to 0.5 mm on both sides of the USB
+  opening instead. Print in natural or translucent filament if you want to
+  see them.
+
+**Unverified:** the switch hole pitch (14.4 mm, scaled from a drawing) and
+knob travel (3.0 mm), as in Pocket Cat; the snap tab's grip on the board;
+the fit of the thin LED windows. First print is a fit check.
+
+### Wiring without a boost module
+
+```
+ cell + ── switch common      switch throw ── XIAO BAT+
+ cell − ───────────────────────────────────── XIAO BAT−
+ (the switch's other throw stays empty: that position is OFF)
+```
+
+Charge by plugging USB-C into a charger **with the switch ON**; in OFF the
+cell is disconnected from the charger.
+
+**Check this before committing to the no-boost case:** without a boost
+module nothing puts 5 V on the USB-C port. Your working bridge was built
+with RUN and CHARGE positions, which is the boost wiring. Whether the radio
+talks over USB with no 5 V on the cable is untested. Quick test with the
+existing bridge: in the CHARGE position (boost off) with the radio plugged
+in, see whether the KISS app still shows **USB** and packets flow. If yes,
+print the small case. If no, print the `boost` variant and wire it as in the
+table above (one SPDT then gives RUN and CHARGE, with no OFF).
+
 ## Measure before printing
 
 | Parameter | Default | Status |

@@ -28,13 +28,15 @@ thickness and about half the volume.
 **v2, after the first print.** The self-tapping screw bosses twisted off and
 the XIAO's snap tab broke, so both were replaced:
 
-- **Screws: 2 × M3 × 10 into captive M3 nuts.** Each nut presses into a hex
-  pocket in the underside of the case (flush, 2.6 mm deep). The hole through
-  the boss is 3.4 mm clearance, so the screw never cuts plastic; all the
-  load goes through the nut. Bosses are 8.6 mm across and fused into the end
-  walls. That costs 2.6 mm of width over v1. M3 × 8 only catches the first
-  thread or two of the nut; use × 10. Countersunk heads sit flush, pan heads
-  sit in the countersink.
+- **Screws: 2 × M3 × 6, heads sunk flush, into captive M3 nuts.** The lid
+  has a 6.4 mm counterbore, 3.1 mm deep, for each head: a socket-cap head
+  sits flush, pan and button heads sit just below the surface. Under each
+  counterbore the lid carries a cup that hangs 2.4 mm into the case and
+  meets a shortened boss. Each nut presses into a hex pocket in the
+  underside (3.6 mm deep, so the nut seats 1.2 mm up and nothing shows).
+  The hole through the boss is 3.4 mm clearance, so the screw never cuts
+  plastic. **Length matters:** M3 × 6 threads right through the nut and
+  stays inside; M3 × 8 pokes about 1 mm out of the bottom; × 10 about 3 mm.
 - **XIAO cradle with no flexing parts.** Thick side rails, one fused to the
   side wall and the other to a screw boss, with rigid lips over the board's
   two rear corners. The USB opening is now a slot open at the top.

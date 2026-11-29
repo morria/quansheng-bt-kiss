@@ -84,12 +84,17 @@ skirt_t = 1.2;
 skirt_d = 2.5;
 skirt_gap = 0.15;
 
-/* [Screws: 2 x M3 x 10, each into an M3 nut pressed in from underneath] */
+/* [Screws: 2 x M3 x 6, heads sunk flush, each into an M3 nut pressed in
+   from underneath] */
 boss_d = 8.6;      // 1.1 mm of plastic around the nut's corners
 screw_d = 3.4;     // clearance all the way down: the screw never cuts plastic
-csk_d = 6.4;       // countersink for flat heads; pan heads sit in it too
+head_d = 6.4;      // counterbore: clears socket-cap (5.5) and pan (6.0) heads
+head_h = 3.1;      // counterbore depth: a socket-cap head (3.0) sits flush,
+                   //   pan and button heads sit a little below the surface
+cup_floor = 1.3;   // plastic left under the head
 nut_af = 5.6;      // across flats, with fit (M3 nut is 5.5)
-nut_t = 2.6;       // pocket depth (M3 nut is 2.4)
+nut_t = 3.6;       // pocket depth: the nut (2.4) seats 1.2 mm up inside,
+                   //   so an M3 x 6 threads right through it and stays hidden
 boss_inset = 4.0;  // boss centre from each end wall: fused into the wall
 spine = boss_d + 0.4;  // wire channel between the bays, holds the bosses
 
@@ -122,6 +127,11 @@ pcb_y0 = pcb_y1 - pcb_y;
 out_x = in_x + 2 * wall;
 out_y = in_y + 2 * wall;
 out_z = floor_t + H + lid_t;
+
+// the lid carries a cup that hangs below it to seat each screw head; the
+// base bosses are shortened to meet it
+cup_d = head_h + cup_floor - lid_t;               // how far the cup hangs
+boss_h = H - cup_d;
 
 echo(str("outer size ", out_x, " x ", out_y, " x ", out_z, " mm"));
 
@@ -202,11 +212,11 @@ module base() {
                 // low rib keeps the cell out of the wire channel
                 translate([bay_x, 11, 0]) cube([0.8, in_y - 22, bat_z * 0.6]);
                 for (y = boss_ys)
-                    translate([boss_x, y, 0]) cylinder(d = boss_d, h = H);
+                    translate([boss_x, y, 0]) cylinder(d = boss_d, h = boss_h);
                 // each boss tied to its end wall
                 for (y = [0, in_y - boss_inset])
                     translate([boss_x - boss_d / 2, y - 0.3, 0])
-                        cube([boss_d, boss_inset + 0.3, H]);
+                        cube([boss_d, boss_inset + 0.3, boss_h]);
                 // cell end stop when the case is longer than the cell
                 if (in_y - bat_y - 2 * bat_fit > 1.5)
                     translate([3, bat_y + 2 * bat_fit, 0])
@@ -273,13 +283,18 @@ module lid() {
     difference() {
         union() {
             translate([0, 0, floor_t + H]) rbox(out_x, out_y, lid_t, corner_r);
-            inner() { skirt(); board_lock(); }
+            inner() {
+                skirt();
+                board_lock();
+                for (y = boss_ys)
+                    translate([boss_x, y, boss_h])
+                        cylinder(d = boss_d, h = cup_d + 0.3);
+            }
         }
-        inner() for (y = boss_ys) translate([boss_x, y, H - eps]) {
-            cylinder(d = screw_d, h = lid_t + 2 * eps);
-            translate([0, 0, lid_t - (csk_d - screw_d) / 2])
-                cylinder(d1 = screw_d, d2 = csk_d,
-                         h = (csk_d - screw_d) / 2 + 2 * eps);
+        inner() for (y = boss_ys) translate([boss_x, y, boss_h - eps]) {
+            cylinder(d = screw_d, h = cup_d + lid_t + 2 * eps);
+            translate([0, 0, cup_floor])
+                cylinder(d = head_d, h = head_h + 2 * eps);
         }
         inner()
             // antenna recess, inner face, over the electronics column:

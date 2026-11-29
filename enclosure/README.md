@@ -19,35 +19,51 @@ ones from the Pocket Cat case.
 
 | | Outside size | Files |
 |---|---|---|
-| No boost module | **55.5 × 41.0 × 10.2 mm** | `k6_compact_base.stl`, `k6_compact_lid.stl` |
-| With TPS61023 boost (`boost=true`) | 55.5 × 53.7 × 10.2 mm | `k6_compact_boost_base.stl`, `k6_compact_boost_lid.stl` |
+| No boost module | **58.1 × 42.3 × 10.2 mm** | `k6_compact_base.stl`, `k6_compact_lid.stl` |
+| With TPS61023 boost (`boost=true`) | 58.1 × 53.7 × 10.2 mm | `k6_compact_boost_base.stl`, `k6_compact_boost_lid.stl` |
 
 Pocket Cat is 59.2 × 47.2 × 18.9 mm, so this is a little over half the
-thickness and under half the volume.
+thickness and about half the volume.
 
-- One USB-C opening on one end, the switch knob on the other. Nothing else
-  protrudes.
-- Cell and electronics sit side by side so the case stays 10 mm thin. The
-  antenna goes in a recess in the lid over the electronics, not over the
-  cell.
-- **Two M3 × 8 screws** (M3 × 6 also fits; × 10 is too long) through the lid
-  into 2.5 mm pilot holes: the screws cut their own thread in the plastic.
-  Countersunk heads sit flush; pan heads sit in the countersink, about 2 mm
-  proud. The bosses stand in a 6.4 mm wire channel between the two bays,
-  which is what makes the case 55 mm wide instead of 50.
-- The XIAO goes in nose first through the USB opening, then the back is
-  pressed down past a snap tab. No lid pressure is needed to hold it.
-- The switch frame hangs on two pegs through its mounting holes (the second
-  peg is a lozenge so a pitch error doesn't matter) and is fixed with a drop
-  of CA glue.
-- The antenna covers the lid over the board, so the LEDs can't shine through
-  the lid. The end wall is thinned to 0.5 mm on both sides of the USB
-  opening instead. Print in natural or translucent filament if you want to
-  see them.
+**v2, after the first print.** The self-tapping screw bosses twisted off and
+the XIAO's snap tab broke, so both were replaced:
 
-**Unverified:** the switch hole pitch (14.4 mm, scaled from a drawing) and
-knob travel (3.0 mm), as in Pocket Cat; the snap tab's grip on the board;
-the fit of the thin LED windows. First print is a fit check.
+- **Screws: 2 × M3 × 10 into captive M3 nuts.** Each nut presses into a hex
+  pocket in the underside of the case (flush, 2.6 mm deep). The hole through
+  the boss is 3.4 mm clearance, so the screw never cuts plastic; all the
+  load goes through the nut. Bosses are 8.6 mm across and fused into the end
+  walls. That costs 2.6 mm of width over v1. M3 × 8 only catches the first
+  thread or two of the nut; use × 10. Countersunk heads sit flush, pan heads
+  sit in the countersink.
+- **XIAO cradle with no flexing parts.** Thick side rails, one fused to the
+  side wall and the other to a screw boss, with rigid lips over the board's
+  two rear corners. The USB opening is now a slot open at the top.
+  1. Lower the board in flat, pushed fully forward so the connector pokes
+     out through the slot.
+  2. Slide it back 1.6 mm until it stops. The rear corners are now under
+     the lips.
+  3. Fit the lid. Two tongues on the lid drop into the gap in front of the
+     board, so it cannot slide forward again, and a bar between them sits
+     over the connector.
+
+Unchanged from v1:
+
+- One USB-C opening on one end, the switch knob on the other.
+- Cell and electronics side by side so the case stays 10 mm thin. The
+  antenna goes in a recess in the lid over the electronics, not the cell.
+- The switch frame hangs on two pegs through its mounting holes and is
+  fixed with a drop of CA glue. If the pegs snap too, tell me and I'll
+  switch to a clamp.
+- The LEDs are under the antenna and behind the lid tongues, so they only
+  show through translucent or natural filament.
+
+**Printing for strength:** 3 or more perimeters and 4 top/bottom layers
+matter more than infill for parts this small. PETG is much less brittle
+than PLA for the pegs and lips.
+
+**Unverified:** the nut pocket fit (5.6 mm across flats; adjust `nut_af` if
+the nut is loose or won't go in), the 0.5 mm lips' hold on the board, the
+switch hole pitch (14.4 mm) and knob travel (3.0 mm).
 
 ### Wiring without a boost module
 

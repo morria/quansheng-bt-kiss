@@ -15,10 +15,11 @@ persistence). The bridge moves KISS bytes between the radio's native USB port
 and a BLE GATT service, and keeps the USB link alive through the resets that
 RF at key-up causes.
 
-**Status (2026-11-29):** scaffold. Host tests pass, the firmware builds and
-has been flashed to a XIAO ESP32S3 and verified over BLE from the Mac (advertises,
-connects, correct characteristics, MTU 247), the case renders. Nothing has been tested
-against the radio or a phone app yet; see [Open questions](#open-questions).
+**Status (2026-11-29):** first end-to-end contact. An assembled bridge on the
+radio's USB-C port was found by the aprs.fi iPhone app as a TNC and passed
+packets (reported by W2ASM; receive direction). Host tests pass. Transmit
+through the bridge, USB recovery at key-up, battery life and the other apps
+are not yet tested; see [Open questions](#open-questions).
 
 ## Layout
 

@@ -47,8 +47,16 @@ def stamp() -> str:
 
 async def find(name: str | None, timeout: float, list_only: bool):
     print(f"scanning {timeout:.0f} s for service {SERVICE} ...")
-    found = await BleakScanner.discover(
-        timeout=timeout, service_uuids=[SERVICE], return_adv=True)
+    try:
+        found = await asyncio.wait_for(
+            BleakScanner.discover(timeout=timeout, service_uuids=[SERVICE],
+                                  return_adv=True),
+            timeout + 8)
+    except asyncio.TimeoutError:
+        sys.exit("the scan never started. On macOS that means the app this "
+                 "runs under (Terminal, iTerm, ...) has no Bluetooth "
+                 "permission: System Settings > Privacy & Security > "
+                 "Bluetooth, or answer the permission prompt.")
     hits = []
     for dev, adv in found.values():
         label = adv.local_name or dev.name or "?"

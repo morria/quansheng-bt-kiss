@@ -1,0 +1,231 @@
+# quansheng-bt-kiss
+
+A pocket bridge that turns a **Quansheng UV-K6 (V3) running F4HWN Fusion's
+KISS TNC app** into a **Bluetooth LE KISS TNC** for iPhone apps (aprs.fi,
+RadioMail, PocketPacket).
+
+```
+ iPhone app ◄── BLE (BLE-KISS API, same as Mobilinkd) ──► XIAO ESP32S3 ◄── USB host, CDC-ACM ──► UV-K6 USB-C
+ aprs.fi / RadioMail / PocketPacket                        this firmware                          F4HWN KISS TNC app
+                                                                                                  1200 bd AFSK on the VFO
+```
+
+The radio does the modem work (Bell 202, half duplex, KISS data + TXDELAY +
+persistence). The bridge moves KISS bytes between the radio's native USB port
+and a BLE GATT service, and keeps the USB link alive through the resets that
+RF at key-up causes.
+
+**Status (2026-11-29):** scaffold. Host tests pass, the firmware builds and
+has been flashed to a XIAO ESP32S3, the case renders. Nothing has been tested
+against the radio or a phone app yet; see [Open questions](#open-questions).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `firmware/` | ESP-IDF project for the XIAO ESP32S3 |
+| `firmware/components/kiss_core/` | Pure C: KISS codec, SPSC ring buffer, MTU chunking, the byte pump. No ESP-IDF calls, so it is unit tested on the Mac |
+| `firmware/main/` | `usb_link` (USB host + recovery), `ble_link` (NimBLE GATT), LED, power |
+| `test/host/` | C unit tests (CMake, ASan/UBSan) |
+| `test/tools/` | Python bench tools: `ble_tnc.py` (pretend phone), `radio_serial.py` (radio's USB port directly), pytest |
+| `enclosure/` | OpenSCAD case, STLs, [wiring, power design and BOM](enclosure/README.md) |
+
+## Architecture
+
+**BLE side** follows the [BLE-KISS API](https://github.com/hessu/aprs-specs/blob/master/BLE-KISS-API.md):
+
+| | UUID | Properties |
+|---|---|---|
+| Service | `00000001-ba2a-46c9-ae49-01b0961f68bb` | in the advertisement |
+| TX (app → TNC) | `00000002-ba2a-46c9-ae49-01b0961f68bb` | write, write without response |
+| RX (TNC → app) | `00000003-ba2a-46c9-ae49-01b0961f68bb` | notify, read |
+
+The name ("W2ASM K6 TNC", `QBK_BLE_NAME`) is in the scan response. One
+central at a time. Notifications carry at most ATT MTU − 3 bytes (20 at the
+default MTU, 182 on a typical iPhone, capped at 244).
+
+**USB side**: the radio is a full-speed CDC-ACM device, `36B7:FFFF`. The
+bridge opens it (or, failing that, any CDC-ACM device), sets a line coding
+the radio ignores, and asserts DTR, because the radio only sends while DTR is
+up.
+
+**The pump** (`bridge.c`):
+
+- Radio → phone is a byte pipe: 4 kB ring, cut into MTU-sized notifications.
+  The phone reassembles. A refused notification is retried, not dropped.
+  Bytes that arrive with no subscriber are discarded so a phone that connects
+  later doesn't get stale packets.
+- Phone → radio is **reassembled into whole KISS frames first**, then written
+  to USB one frame per write. The F4HWN app keeps a single host frame: one
+  that arrives while another waits for the channel is dropped. So the bridge
+  queues up to 8 frames and, by default, spaces data frames by TXDELAY +
+  frame time at 1200 bd + 400 ms (`QBK_TX_PACING`). Frames wait in the queue
+  while the USB link is down and go out when it returns.
+- Buffers hold the spec's worst case (329 bytes all escaped, 660 on the
+  wire) several times over in both directions.
+
+**USB recovery** (`usb_link.c`, `cdc_rx_recovery.c`): Espressif's CDC-ACM
+host driver stops polling an IN endpoint after a transfer error, so a single
+corrupted packet would silence the radio for good.
+
+| Event | Response |
+|---|---|
+| Transfer `ERROR`, `TIMED_OUT`, `OVERFLOW` on the data endpoint | Flush, clear and resubmit the endpoint in place; re-assert DTR; send a lone FEND to prove the OUT direction |
+| `STALL`, or the in-place restart fails | Close and reopen, with backoff if young links keep dying |
+| Device leaves the bus (the radio's `re` counter) | Close, wait, reopen, re-assert DTR |
+| Endpoint stopped with no error reported | Caught by a once-a-second health check |
+
+`cdc_rx_recovery.c` is F4HWN's shim from the Tab5 K1Viewer, unchanged. It
+reads private fields of the driver, so `usb_host_cdc_acm` is pinned to
+**2.4.1** exactly.
+
+**LED** (GPIO21): one short flash every 2 s = idle; double flash = radio
+only; long flash = phone only; solid = both; flicker = traffic.
+
+Every 15 s the firmware logs counters on UART0 (pads D6/D7, 115200):
+frames each way, drops, USB opens/errors/recoveries/reopens.
+
+## Build
+
+### Host tests (Mac, no hardware)
+
+```sh
+cmake -S test/host -B test/host/build
+cmake --build test/host/build
+ctest --test-dir test/host/build --output-on-failure
+```
+
+Four suites: KISS framing and escaping (including truncated frames, bad
+escapes, overflow), the ring buffer (including a two-thread SPSC run of 2 M
+bytes), MTU chunking (a worst-case frame split and reassembled at every MTU
+from 23 to 517), and the pump end to end with mock USB/BLE.
+
+### Python tools
+
+```sh
+python3 -m venv test/tools/.venv
+test/tools/.venv/bin/pip install -r test/tools/requirements.txt
+test/tools/.venv/bin/python -m pytest test/tools -q
+```
+
+### Firmware
+
+Needs ESP-IDF ≥ 5.2 (built here with v5.3.5 at `~/esp/esp-idf`).
+
+```sh
+source ~/esp/esp-idf/export.sh
+cd firmware
+idf.py set-target esp32s3      # first time only
+idf.py build
+idf.py -p /dev/cu.usbmodem101 flash
+```
+
+After the first flash the XIAO's USB-C port becomes the **host** port for the
+radio, so it no longer shows up as a serial port on the Mac. That is
+expected. To reflash: hold **BOOT**, tap **RESET** (or plug in while holding
+BOOT), then flash. The console is on UART0, not USB.
+
+Options are under `idf.py menuconfig` → *Quansheng BT KISS bridge*: device
+name, encryption requirement, generic-CDC fallback, DTR refresh, TX pacing,
+idle deep sleep (off by default; no wake source, power-cycle to wake),
+battery ADC (off by default; the plain XIAO has no sense pin).
+
+**Antenna:** the plain XIAO ESP32S3 has only the U.FL connector. Seeed's
+wiki describes no onboard antenna and no RF switch, so there is nothing to
+select in software (unlike the XIAO ESP32C6). Always fit the antenna.
+
+## Bench-test procedure
+
+Work outward from the radio, staying off the air until the last step.
+
+1. **Radio alone, on the Mac.** VFO on a quiet frequency, low power. Start
+   the KISS TNC app and press **3**: the status bar must read `RX ONLY`.
+   Plug the radio into the Mac.
+   ```sh
+   test/tools/.venv/bin/python test/tools/radio_serial.py
+   ```
+   Press **2** on the radio: a test frame should print. Tune to 144.390 MHz
+   and watch real packets decode.
+2. **Host → radio, still RX ONLY.**
+   ```sh
+   test/tools/.venv/bin/python test/tools/radio_serial.py --send --transmit
+   ```
+   Nothing is transmitted; the radio's `drop N` line goes up by one. Without
+   `--transmit` both tools only print the frame they would send.
+3. **Bridge alone.** Power the XIAO. One short flash every 2 s.
+   ```sh
+   test/tools/.venv/bin/python test/tools/ble_tnc.py --scan
+   ```
+   It should list `W2ASM K6 TNC`. Run it without `--scan` to connect: the
+   LED changes to a long flash and the tool prints the negotiated chunk size.
+4. **Bridge + radio, RX ONLY.** Connect the radio (bridge in RUN, so VBUS
+   is live). LED goes solid once the phone side is connected too. Press **2**
+   on the radio: the frame appears in `ble_tnc.py`. Then
+   `ble_tnc.py --send --transmit` and watch `drop N` rise. Add `--chunk 20`
+   to force the frame across several BLE writes. Watch line 5 of the radio's
+   screen: `to`, `ov` and `re` should all stay where they are.
+5. **Phone app.** Close `ble_tnc.py` (one central at a time). In aprs.fi,
+   choose the bridge in its TNC settings (it should be listed by name). Still RX ONLY: received packets should
+   appear on the map and a beacon should bump `drop N`.
+6. **On the air.** Fit the ferrite at the radio end. Low power, antenna away
+   from the cable, a frequency you may use. Press **3** to leave RX ONLY and
+   send one beacon. **Watch `re`.** If it goes up, RF is resetting the
+   radio's USB: the bridge should reopen within a second or two (LED drops to
+   the long flash and returns to solid) and the next beacon should still go
+   out. More turns through the ferrite, a shorter cable, or more distance to
+   the antenna until `re` stays put.
+
+If you have a USB-UART adapter, put it on D6/D7 during steps 4–6: the
+`recov` and `reopen` counters tell you which recovery path ran.
+
+## Open questions
+
+Things I could not settle without hardware or a measurement, most important
+first.
+
+1. **VBUS power design.** How much current the K6 pulls from VBUS decides
+   whether a current-limited load switch is needed and how long a 600 mAh
+   cell lasts (about 80 minutes if the radio really takes 200 mA). The load
+   switch also shares its limit with the XIAO. See
+   [enclosure/README.md](enclosure/README.md#what-the-radio-draws-is-the-open-question).
+2. **Battery dimensions.** `X00530TG7V` is not a cell size and no listing
+   turned up. The case uses a 30 × 50 × 6 mm placeholder. Measure it.
+3. **Does a plain C-to-C cable enumerate the radio?** Expected yes (VBUS is
+   forced, data is plain USB 2.0), untested.
+4. **What does the radio's USB do while it transmits?** The KISS app masks
+   interrupts while the bits play. If its USB stops answering for that
+   second or two, every transmission will trip the endpoint-error path, and
+   in-place recovery becomes the normal case, not the exception. The bench
+   log will show it (`err`/`recov` rising with each TX and `re` not).
+5. **Does the pinned recovery shim behave on ESP-IDF 5.3.5?** F4HWN runs it
+   on IDF 5.5. It compiles here and the endpoint flush/clear API is the
+   same, but it has not been exercised.
+6. **TX pacing.** The air-time estimate cannot see how long the radio waits
+   for a clear channel. On a busy channel a second queued frame can still
+   arrive early and be dropped (`drop N` on the radio). APRS beacons are one
+   frame, so this mostly matters for RadioMail/Winlink-style traffic.
+7. **App behaviour.** The spec is silent on pairing and on write type. The
+   firmware accepts both write types and runs unencrypted by default, like
+   the reference TNCs. Not yet verified against aprs.fi, RadioMail or
+   PocketPacket. RadioMail in particular expects connected-mode AX.25
+   timing that a one-frame-at-a-time 1200 bd TNC may not meet.
+8. **Open BLE link.** Unencrypted means anyone in range who speaks KISS can
+   key your radio. `QBK_BLE_REQUIRE_ENCRYPTION` turns on Just Works bonding;
+   try it once the plain link works with your apps.
+9. **Antenna placement.** The FPC sits on the lid above the boost module and
+   the XIAO, 5 mm sideways from the cell. Fine for a phone a metre away,
+   probably; not measured.
+10. **Sleep.** USB host mode rules out light sleep, so idle draw is the
+    radio's VBUS load plus roughly 40–80 mA for the ESP32. The only saving
+    implemented is deep sleep after N idle minutes with nothing connected.
+11. **LED positions** on the XIAO are not dimensioned in Seeed's docs; the
+    lid window covers the whole USB end of the board.
+
+## Credits and licence
+
+GPL-3.0-or-later. `firmware/main/cdc_rx_recovery.[ch]` and the recovery
+sequence in `usb_link.c` come from Armel F4HWN's
+[uv-k1-k5v3-firmware-custom](https://github.com/armel/uv-k1-k5v3-firmware-custom)
+(`tools/m5stack/tab5-k1viewer`). The BLE profile is Heikki Hannikainen's
+BLE-KISS API. The power wiring and the XIAO measurements come from Pocket
+Cat.

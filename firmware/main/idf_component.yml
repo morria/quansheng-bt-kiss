@@ -1,0 +1,5 @@
+dependencies:
+  idf: ">=5.2"
+  # Pinned exactly: cdc_rx_recovery.c reaches into this version's private
+  # cdc_dev_t (in_polling / xfer_polling). Re-check that file before bumping.
+  espressif/usb_host_cdc_acm: "2.4.1"

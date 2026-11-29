@@ -1,0 +1,84 @@
+menu "Quansheng BT KISS bridge"
+
+    config QBK_BLE_NAME
+        string "BLE device name"
+        default "W2ASM K6 TNC"
+        help
+            Shown in the app's TNC list. The BLE-KISS API wants a name that
+            identifies the TNC; keep it at most 29 bytes so it fits the scan
+            response.
+
+    config QBK_BLE_REQUIRE_ENCRYPTION
+        bool "Require an encrypted (bonded) link for the KISS characteristics"
+        default n
+        help
+            The BLE-KISS API says nothing about pairing, and the reference
+            TNCs run open. Open means anyone in BLE range can key the radio
+            through this bridge. With this on, iOS shows a pairing prompt on
+            first use (Just Works). Untested with the three target apps:
+            leave off until the plain link works, then try it.
+
+    config QBK_USB_ANY_CDC
+        bool "Fall back to any CDC-ACM device"
+        default y
+        help
+            Open 36B7:FFFF (F4HWN native USB) first; if it is not there,
+            take the first CDC-ACM device that enumerates.
+
+    config QBK_DTR_REFRESH_MS
+        int "Re-assert DTR every N ms (0 = only at open and after recovery)"
+        default 0
+        help
+            The radio only sends while it believes DTR is asserted, and
+            forgets DTR when one of its writes times out. Endpoint recovery
+            already re-asserts DTR; this adds a periodic refresh as a bench
+            experiment. Off by default because the radio masks interrupts
+            while it transmits, and a control transfer sent then may fail.
+
+    config QBK_TX_PACING
+        bool "Space data frames to the radio by estimated air time"
+        default y
+        help
+            The F4HWN KISS app holds one host frame at a time: a frame that
+            arrives while another waits for the channel is dropped. With
+            this on, the bridge waits TXDELAY + frame time at 1200 bd +
+            margin before handing over the next data frame.
+
+    config QBK_TX_MARGIN_MS
+        int "Extra wait after each data frame (ms)"
+        default 400
+        depends on QBK_TX_PACING
+
+    config QBK_IDLE_SLEEP_MIN
+        int "Deep sleep after N minutes with no phone and no radio (0 = never)"
+        default 0
+        help
+            Auto power-off for a forgotten bridge. There is no wake source:
+            cycle the power switch (or press RESET) to wake.
+
+    config QBK_BATTERY_ADC
+        bool "Read battery voltage through an external divider"
+        default n
+        help
+            The plain XIAO ESP32S3 has NO battery sense pin (Seeed wiki,
+            "Battery Usage"). Enable only after adding a divider from BAT+
+            to a free ADC1 pin. Adds the standard Battery Service (0x180F).
+
+    config QBK_BATTERY_GPIO
+        int "ADC GPIO wired to the divider midpoint"
+        default 1
+        range 1 10
+        depends on QBK_BATTERY_ADC
+        help
+            GPIO1 is pad D0/A0. Any ADC1 pin (GPIO1..GPIO10) not used
+            elsewhere works. On the XIAO ESP32S3 *Plus* the board's own
+            divider is on GPIO10.
+
+    config QBK_BATTERY_DIVIDER_X100
+        int "Divider ratio x100 (Vbat / Vadc)"
+        default 200
+        depends on QBK_BATTERY_ADC
+        help
+            200 = two equal resistors (e.g. 2 x 220 k).
+
+endmenu

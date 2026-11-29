@@ -1,0 +1,15 @@
+# ESP-IDF
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/dependencies.lock
+# host tests
+test/host/build/
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# macOS
+.DS_Store

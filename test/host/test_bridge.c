@@ -53,16 +53,23 @@ static uint32_t now_ms(void *ctx)
     return w.now;
 }
 
-static void setup(bool pace)
+static void setup_cfg(bool pace, bool backlog, uint32_t max_age_ms)
 {
     memset(&w, 0, sizeof w);
     w.now = 1000;
     const bridge_ops_t ops = { usb_tx, ble_notify, now_ms, NULL };
-    const bridge_cfg_t cfg = { .pace_tx = pace, .tx_margin_ms = 400 };
+    const bridge_cfg_t cfg = { .pace_tx = pace, .tx_margin_ms = 400,
+                               .backlog = backlog,
+                               .backlog_max_age_ms = max_age_ms };
     bridge_init(&b, &ops, &cfg);
     bridge_set_usb_open(&b, true);
     bridge_set_ble_connected(&b, true);
     bridge_set_ble_subscribed(&b, true);
+}
+
+static void setup(bool pace)
+{
+    setup_cfg(pace, false, 0);
 }
 
 static void drain(void)
@@ -324,6 +331,203 @@ static void disconnect_resets_partial_phone_frame(void)
     CHECK_MEM(w.usb, ok, sizeof ok);
 }
 
+/* ---- backlog ------------------------------------------------------------ */
+
+static void backlog_replays_in_order_then_goes_live(void)
+{
+    setup_cfg(false, true, 0);
+    bridge_set_ble_subscribed(&b, false);
+    bridge_set_mtu(&b, 23);
+    uint8_t f1[100], f2[100], f3[100], f4[100];
+    size_t n1 = make_frame(f1, sizeof f1, 0x10, 30);
+    size_t n2 = make_frame(f2, sizeof f2, 0xB0, 45);   /* has escapes */
+    size_t n3 = make_frame(f3, sizeof f3, 0x30, 12);
+    size_t n4 = make_frame(f4, sizeof f4, 0x40, 20);
+    bridge_on_usb_rx(&b, f1, n1);
+    drain();
+    bridge_on_usb_rx(&b, f2, n2);
+    bridge_on_usb_rx(&b, f3, n3);
+    drain();
+    CHECK_EQ(w.ble_len, 0);
+    CHECK_EQ(bridge_backlog_frames(&b), 3);
+
+    bridge_set_ble_subscribed(&b, true);
+    drain();
+    CHECK_EQ(w.ble_len, n1 + n2 + n3);
+    CHECK_MEM(w.ble, f1, n1);
+    CHECK_MEM(w.ble + n1, f2, n2);
+    CHECK_MEM(w.ble + n1 + n2, f3, n3);
+    for (int i = 0; i < w.n_ble_units; i++) {
+        CHECK(w.ble_units[i] <= 20);
+    }
+    CHECK_EQ(bridge_backlog_frames(&b), 0);
+    CHECK_EQ(b.stats.backlog_replayed, 3);
+
+    bridge_on_usb_rx(&b, f4, n4);                       /* live again */
+    drain();
+    CHECK_EQ(w.ble_len, n1 + n2 + n3 + n4);
+    CHECK_MEM(w.ble + n1 + n2 + n3, f4, n4);
+}
+
+static void backlog_drops_frames_past_the_age_limit(void)
+{
+    setup_cfg(false, true, 30u * 60u * 1000u);
+    bridge_set_ble_subscribed(&b, false);
+    uint8_t f1[64], f2[64];
+    size_t n1 = make_frame(f1, sizeof f1, 1, 20);
+    size_t n2 = make_frame(f2, sizeof f2, 2, 25);
+    bridge_on_usb_rx(&b, f1, n1);
+    drain();
+    w.now += 20u * 60u * 1000u;
+    bridge_on_usb_rx(&b, f2, n2);
+    drain();
+    w.now += 15u * 60u * 1000u;          /* f1 is 35 min old, f2 is 15 */
+    bridge_set_ble_subscribed(&b, true);
+    drain();
+    CHECK_EQ(w.ble_len, n2);
+    CHECK_MEM(w.ble, f2, n2);
+    CHECK_EQ(b.stats.backlog_expired, 1);
+}
+
+static void backlog_age_survives_clock_wrap(void)
+{
+    setup_cfg(false, true, 60000);
+    w.now = 0xFFFFFF00u;                 /* about to wrap */
+    bridge_set_ble_subscribed(&b, false);
+    uint8_t f1[64];
+    size_t n1 = make_frame(f1, sizeof f1, 1, 20);
+    bridge_on_usb_rx(&b, f1, n1);
+    drain();
+    w.now += 1000;                       /* wrapped; frame is 1 s old */
+    bridge_set_ble_subscribed(&b, true);
+    drain();
+    CHECK_EQ(w.ble_len, n1);
+}
+
+static void backlog_full_keeps_the_newest(void)
+{
+    setup_cfg(false, true, 0);
+    bridge_set_ble_subscribed(&b, false);
+    bridge_set_mtu(&b, 247);
+    uint8_t f[300];
+    size_t n = 0;
+    const int total = 60;                /* 60 x ~208 B > 8192 */
+    for (int i = 0; i < total; i++) {
+        n = make_frame(f, sizeof f, (uint8_t)i, 200);
+        f[2] = (uint8_t)(i + 1);         /* tag: first payload byte */
+        bridge_on_usb_rx(&b, f, n);
+        drain();
+    }
+    unsigned kept = bridge_backlog_frames(&b);
+    CHECK(kept > 30 && kept < (unsigned)total);
+    CHECK_EQ(b.stats.backlog_evicted, (unsigned)total - kept);
+    bridge_set_ble_subscribed(&b, true);
+    drain();
+    /* what comes out is exactly the newest `kept` frames, in order */
+    kiss_decoder_t d;
+    uint8_t mem[KISS_MAX_FRAME];
+    kiss_decoder_init(&d, mem, sizeof mem, false);
+    kiss_decoder_feed(&d, w.ble, w.ble_len, NULL, NULL);
+    CHECK_EQ(d.frames, kept);
+    CHECK_EQ(w.ble[2], (uint8_t)(total - kept + 1));
+    CHECK_EQ(w.ble[w.ble_len - n + 2], (uint8_t)total);
+}
+
+static void phone_connecting_mid_frame_gets_it_whole(void)
+{
+    setup_cfg(false, true, 0);
+    bridge_set_ble_subscribed(&b, false);
+    uint8_t f1[100], f2[100];
+    size_t n1 = make_frame(f1, sizeof f1, 1, 60);
+    size_t n2 = make_frame(f2, sizeof f2, 2, 30);
+    bridge_on_usb_rx(&b, f1, 25);        /* first part only */
+    drain();
+    bridge_set_ble_subscribed(&b, true);
+    drain();
+    CHECK_EQ(w.ble_len, 0);              /* nothing half-sent */
+    bridge_on_usb_rx(&b, f1 + 25, n1 - 25);
+    bridge_on_usb_rx(&b, f2, n2);
+    drain();
+    CHECK_EQ(w.ble_len, n1 + n2);
+    CHECK_MEM(w.ble, f1, n1);
+    CHECK_MEM(w.ble + n1, f2, n2);
+}
+
+static void phone_leaving_mid_frame_does_not_store_the_tail(void)
+{
+    setup_cfg(false, true, 0);
+    uint8_t f1[100], f2[100];
+    size_t n1 = make_frame(f1, sizeof f1, 1, 60);
+    size_t n2 = make_frame(f2, sizeof f2, 2, 30);
+    bridge_on_usb_rx(&b, f1, 25);        /* live: phone takes the head */
+    drain();
+    CHECK_EQ(w.ble_len, 25);
+    bridge_set_ble_subscribed(&b, false);
+    bridge_on_usb_rx(&b, f1 + 25, n1 - 25);
+    bridge_on_usb_rx(&b, f2, n2);
+    drain();
+    CHECK_EQ(bridge_backlog_frames(&b), 1);  /* only the whole one */
+    bridge_set_ble_subscribed(&b, true);
+    drain();
+    CHECK_EQ(w.ble_len, 25 + n2);
+    CHECK_MEM(w.ble + 25, f2, n2);
+}
+
+static void replay_cut_short_starts_that_frame_again(void)
+{
+    setup_cfg(false, true, 0);
+    bridge_set_ble_subscribed(&b, false);
+    bridge_set_mtu(&b, 23);
+    uint8_t f1[100];
+    size_t n1 = make_frame(f1, sizeof f1, 1, 70);
+    bridge_on_usb_rx(&b, f1, n1);
+    drain();
+    bridge_set_ble_subscribed(&b, true);
+    bridge_poll(&b);                     /* one 20-byte unit goes out */
+    CHECK_EQ(w.ble_len, 20);
+    bridge_set_ble_connected(&b, false); /* phone drops */
+    drain();
+    CHECK_EQ(bridge_backlog_frames(&b), 1);
+    bridge_set_ble_connected(&b, true);
+    bridge_set_ble_subscribed(&b, true);
+    w.ble_len = 0;
+    drain();
+    CHECK_EQ(w.ble_len, n1);
+    CHECK_MEM(w.ble, f1, n1);
+}
+
+static void backlog_ignores_non_kiss_bytes(void)
+{
+    setup_cfg(false, true, 0);
+    bridge_set_ble_subscribed(&b, false);
+    /* an ACARS block from the radio's other app: no FEND anywhere */
+    const uint8_t acars[] = "\x01" "2.N12345\x15H13\x02M01AUA0123HELLO\x03";
+    bridge_on_usb_rx(&b, acars, sizeof acars - 1);
+    drain();
+    CHECK_EQ(bridge_backlog_frames(&b), 0);
+}
+
+static void radio_reset_drops_the_half_frame(void)
+{
+    setup_cfg(false, true, 0);
+    bridge_set_ble_subscribed(&b, false);
+    uint8_t f1[100], f2[100];
+    size_t n1 = make_frame(f1, sizeof f1, 1, 60);
+    size_t n2 = make_frame(f2, sizeof f2, 2, 30);
+    bridge_on_usb_rx(&b, f1, n1 - 20);   /* cut by a USB reset */
+    drain();
+    bridge_set_usb_open(&b, false);
+    bridge_set_usb_open(&b, true);
+    bridge_on_usb_rx(&b, f2 + 1, n2 - 1);/* even without its leading FEND */
+    bridge_on_usb_rx(&b, f2, n2);
+    drain();
+    CHECK_EQ(bridge_backlog_frames(&b), 1);
+    bridge_set_ble_subscribed(&b, true);
+    drain();
+    CHECK_EQ(w.ble_len, n2);
+    CHECK_MEM(w.ble, f2, n2);
+}
+
 int main(void)
 {
     RUN(radio_to_phone_chunks_at_mtu);
@@ -339,5 +543,14 @@ int main(void)
     RUN(worst_case_frames_fit_both_ways);
     RUN(garbage_from_phone_is_not_forwarded);
     RUN(disconnect_resets_partial_phone_frame);
+    RUN(backlog_replays_in_order_then_goes_live);
+    RUN(backlog_drops_frames_past_the_age_limit);
+    RUN(backlog_age_survives_clock_wrap);
+    RUN(backlog_full_keeps_the_newest);
+    RUN(phone_connecting_mid_frame_gets_it_whole);
+    RUN(phone_leaving_mid_frame_does_not_store_the_tail);
+    RUN(replay_cut_short_starts_that_frame_again);
+    RUN(backlog_ignores_non_kiss_bytes);
+    RUN(radio_reset_drops_the_half_frame);
     T_DONE("test_bridge");
 }

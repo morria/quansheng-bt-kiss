@@ -10,6 +10,11 @@
  * Radio -> phone is passed through byte for byte (the phone reassembles); a
  * KISS decoder on that side only counts frames.
  *
+ * While no phone is subscribed, the same bytes are cut into whole KISS frames
+ * and kept in a backlog (newest wins when it fills; optional age limit).
+ * When a phone subscribes, the backlog is replayed in order, then the live
+ * stream resumes on a frame boundary. Only the bridge task touches it.
+ *
  * Phone -> radio is reassembled into complete frames first, because the
  * F4HWN KISS app handles one host frame at a time: a frame that arrives while
  * another waits for the channel is dropped. So whole frames go to the radio,
@@ -40,6 +45,8 @@ extern "C" {
 #define BRIDGE_TO_USB_CAP    2048 /* phone -> radio, encoded frames       */
 #define BRIDGE_TX_FRAMES     8    /* frames queued toward the radio       */
 #define BRIDGE_USB_TX_RETRIES 3   /* failed USB writes before a frame drops */
+#define BRIDGE_BACKLOG_CAP   8192 /* frames kept for an absent phone      */
+#define BRIDGE_BACKLOG_HDR   6    /* per frame: length (2) + time (4)     */
 /* Wire size of the largest frame we forward (command byte + 329 bytes). */
 #define BRIDGE_FRAME_WIRE_MAX KISS_ENCODED_MAX(KISS_MAX_FRAME)
 
@@ -55,13 +62,20 @@ typedef struct {
 typedef struct {
     bool pace_tx;            /* space data frames by estimated air time  */
     uint16_t tx_margin_ms;   /* added to each estimate (channel access)  */
+    bool backlog;            /* keep frames while no phone is subscribed */
+    uint32_t backlog_max_age_ms; /* drop older frames; 0 = no age limit  */
 } bridge_cfg_t;
 
 typedef struct {
     uint32_t frames_from_radio;   /* complete KISS frames seen from USB    */
     uint32_t bytes_from_radio;
     uint32_t bytes_to_phone;      /* notified                              */
-    uint32_t bytes_discarded;     /* radio bytes with nobody subscribed    */
+    uint32_t bytes_discarded;     /* radio bytes with nobody subscribed and
+                                     the backlog off                       */
+    uint32_t backlog_stored;      /* frames put in the backlog             */
+    uint32_t backlog_replayed;    /* frames sent to a phone from it        */
+    uint32_t backlog_evicted;     /* pushed out by newer frames (full)     */
+    uint32_t backlog_expired;     /* older than the age limit              */
     uint32_t notify_busy;         /* notify refused (mbufs), retried       */
     uint32_t frames_from_phone;   /* complete frames reassembled from BLE  */
     uint32_t frames_to_radio;
@@ -95,8 +109,17 @@ typedef struct {
     atomic_bool ble_subscribed;
     atomic_uint mtu;
     atomic_uint last_activity_ms;
+    atomic_bool bl_resync;                /* radio re-enumerated: drop the
+                                             half frame the backlog holds   */
 
     /* bridge task only */
+    kiss_decoder_t bl_dec;                /* cuts the idle stream in frames */
+    uint8_t bl_dec_mem[KISS_MAX_FRAME];
+    uint8_t bl_mem[BRIDGE_BACKLOG_CAP];   /* circular: [len:2][t:4][wire]   */
+    uint16_t bl_head, bl_used;            /* oldest record; bytes in use    */
+    uint16_t bl_frames;
+    uint16_t bl_replay_off;               /* bytes of the head frame sent   */
+    bool bl_live;                         /* live bytes went to a phone     */
     uint32_t next_tx_ms;
     uint8_t usb_tx_failures;
     uint16_t txdelay_ms;                  /* tracked from KISS TXDELAY */
@@ -118,6 +141,9 @@ void bridge_set_mtu(bridge_t *b, uint16_t mtu);
 
 /* Consumer: move what can move now. Returns true if anything moved. */
 bool bridge_poll(bridge_t *b);
+
+/* Frames held for a phone that is not connected yet. */
+unsigned bridge_backlog_frames(const bridge_t *b);
 
 /* Frames waiting for the radio. */
 unsigned bridge_tx_pending(const bridge_t *b);

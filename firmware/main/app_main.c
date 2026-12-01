@@ -41,7 +41,8 @@ static void log_stats(void)
              "usb=%d ble=%d sub=%d mtu=%u | radio->phone %lu fr %lu B "
              "(%lu B unsent, %lu B lost) | phone->radio %lu/%lu fr "
              "(drop full %lu usb %lu bad %lu) | usb opens %lu disc %lu "
-             "err %lu recov %lu reopen %lu | batt %lu mV",
+             "err %lu recov %lu reopen %lu | held %u (kept %lu sent %lu "
+             "full %lu old %lu) | batt %lu mV",
              atomic_load(&s_bridge.usb_open),
              atomic_load(&s_bridge.ble_connected),
              atomic_load(&s_bridge.ble_subscribed),
@@ -58,6 +59,11 @@ static void log_stats(void)
              (unsigned long)u.opens, (unsigned long)u.disconnects,
              (unsigned long)u.errors, (unsigned long)u.recoveries,
              (unsigned long)u.full_reopens,
+             bridge_backlog_frames(&s_bridge),
+             (unsigned long)st->backlog_stored,
+             (unsigned long)st->backlog_replayed,
+             (unsigned long)st->backlog_evicted,
+             (unsigned long)st->backlog_expired,
              (unsigned long)power_battery_mv());
 }
 
@@ -145,6 +151,10 @@ void app_main(void)
         .tx_margin_ms = CONFIG_QBK_TX_MARGIN_MS,
 #else
         .pace_tx = false,
+#endif
+#if CONFIG_QBK_BACKLOG
+        .backlog = true,
+        .backlog_max_age_ms = CONFIG_QBK_BACKLOG_MAX_AGE_MIN * 60u * 1000u,
 #endif
     };
     bridge_init(&s_bridge, &ops, &cfg);

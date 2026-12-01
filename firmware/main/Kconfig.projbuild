@@ -49,6 +49,21 @@ menu "Quansheng BT KISS bridge"
         default 400
         depends on QBK_TX_PACING
 
+    config QBK_BACKLOG
+        bool "Keep packets heard while no phone is connected"
+        default y
+        help
+            Frames the radio decodes while no KISS app is subscribed are
+            kept in RAM (8 kB, about 50 to 100 APRS packets, newest win) and
+            replayed in order when an app connects. KISS has no timestamps:
+            the app shows replayed packets as heard at that moment. Lost at
+            power-off.
+
+    config QBK_BACKLOG_MAX_AGE_MIN
+        int "Drop kept packets older than N minutes (0 = no age limit)"
+        default 30
+        depends on QBK_BACKLOG
+
     config QBK_ACARS
         bool "ACARS mode: show the radio's ACARS RX messages on a web page"
         default y

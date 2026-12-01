@@ -57,8 +57,14 @@ up.
 
 - Radio → phone is a byte pipe: 4 kB ring, cut into MTU-sized notifications.
   The phone reassembles. A refused notification is retried, not dropped.
-  Bytes that arrive with no subscriber are discarded so a phone that connects
-  later doesn't get stale packets.
+- **Packets heard while no phone is connected are kept** (`QBK_BACKLOG`,
+  on by default). With no KISS app subscribed, the stream is cut into whole
+  frames and held in 8 kB of RAM, roughly 50 to 100 APRS packets; when it
+  fills, the oldest go first, and anything older than 30 minutes
+  (`QBK_BACKLOG_MAX_AGE_MIN`, 0 for no limit) is dropped. When an app
+  subscribes they are replayed in order, then the live stream resumes on a
+  frame boundary. KISS carries no timestamps, so the app shows them as
+  heard at that moment. Lost at power-off. Not yet run on hardware.
 - Phone → radio is **reassembled into whole KISS frames first**, then written
   to USB one frame per write. The F4HWN app keeps a single host frame: one
   that arrives while another waits for the channel is dropped. So the bridge

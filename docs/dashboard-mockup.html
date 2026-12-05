@@ -1,0 +1,467 @@
+<title>Bridge Dashboard</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: a status strip that answers "is the chain up?" at a glance, then
+   live traffic on the left and the radio/bridge panels on the right; one
+   column on a phone. System fonts only: the real page is served by the
+   bridge's own access point with no internet. */
+:root {
+  --bg: #eef1f4;
+  --panel: #ffffff;
+  --ink: #131c26;
+  --muted: #5a6876;
+  --line: #d2d9e0;
+  --chip: #e6ecf2;
+  --accent: #1160b7;
+  --ok: #17794a;
+  --warn: #9a5a00;
+  --bad: #b3261e;
+  --ok-bg: #e0f2e8;
+  --warn-bg: #fdefd2;
+  --bad-bg: #fde4e1;
+  --rx: #1160b7;
+  --tx: #9a5a00;
+  --lcd-bg: #c9d6c2;
+  --lcd-ink: #1c2a1a;
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1319; --panel: #171e27; --ink: #e6ebf0; --muted: #94a2b0;
+    --line: #2a3541; --chip: #212b37; --accent: #74b4ff;
+    --ok: #5fd39b; --warn: #f2b65c; --bad: #ff8d84;
+    --ok-bg: #143023; --warn-bg: #3a2c0f; --bad-bg: #3d1a17;
+    --rx: #74b4ff; --tx: #f2b65c; --lcd-bg: #2b3a2a; --lcd-ink: #cfe6c6;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1319; --panel: #171e27; --ink: #e6ebf0; --muted: #94a2b0;
+  --line: #2a3541; --chip: #212b37; --accent: #74b4ff;
+  --ok: #5fd39b; --warn: #f2b65c; --bad: #ff8d84;
+  --ok-bg: #143023; --warn-bg: #3a2c0f; --bad-bg: #3d1a17;
+  --rx: #74b4ff; --tx: #f2b65c; --lcd-bg: #2b3a2a; --lcd-ink: #cfe6c6;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink);
+  font: 15px/1.45 var(--font-ui);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 16px 40px;
+}
+.wrap { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+h1 { font-size: 1.25rem; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+h2 { font-size: 0.78rem; margin: 0; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
+button, input, select { font: inherit; color: inherit; }
+button {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  padding: 7px 12px; cursor: pointer;
+}
+button:hover { border-color: var(--accent); }
+button[aria-pressed="true"], button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.note {
+  background: var(--warn-bg); color: var(--warn); border-radius: 8px;
+  padding: 8px 12px; font-size: 0.88rem;
+}
+
+/* header */
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.top .sub { color: var(--muted); font-size: 0.9rem; }
+.top .spacer { flex: 1; }
+select { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+
+/* the chain: radio -> usb -> bridge -> ble/wifi -> phone */
+.chain { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.link {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; min-width: 0;
+}
+.link .name { font-size: 0.78rem; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+.link .state { font-weight: 650; display: flex; align-items: center; gap: 7px; }
+.link .detail { font-size: 0.85rem; color: var(--muted); overflow-wrap: anywhere; }
+.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--muted); }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+
+/* counters */
+.stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.stat .n { font-size: 1.5rem; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.stat .l { font-size: 0.8rem; color: var(--muted); }
+.stat.alert .n { color: var(--warn); }
+
+/* main grid */
+.grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.panel > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.panel > header .spacer { flex: 1; }
+.panel .body { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.tag { font-size: 0.72rem; font-weight: 650; border-radius: 5px; padding: 1px 6px; letter-spacing: 0.03em; }
+.tag.live { background: var(--ok-bg); color: var(--ok); }
+.tag.plan { background: var(--chip); color: var(--muted); }
+.tabs { display: flex; gap: 6px; }
+.tools { display: flex; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.tools input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+
+/* traffic */
+.feed { list-style: none; margin: 0; padding: 0; max-height: 560px; overflow-y: auto; }
+.feed li { padding: 9px 12px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 4.6rem minmax(0, 1fr); gap: 2px 10px; }
+.feed li:last-child { border-bottom: 0; }
+.feed time { color: var(--muted); font-size: 0.82rem; font-variant-numeric: tabular-nums; padding-top: 2px; }
+.feed .hd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.feed .call { font-weight: 650; }
+.feed .dir { font-size: 0.75rem; font-weight: 650; }
+.feed .dir.rx { color: var(--rx); } .feed .dir.tx { color: var(--tx); }
+.feed .kind { font-size: 0.8rem; color: var(--muted); }
+.feed .raw { grid-column: 2; font: 12.5px/1.4 var(--font-mono); color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
+.feed .held { font-size: 0.72rem; background: var(--warn-bg); color: var(--warn); border-radius: 5px; padding: 0 6px; font-weight: 650; }
+.empty { padding: 26px 12px; color: var(--muted); text-align: center; }
+
+/* stations table */
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { text-align: left; padding: 7px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+th { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 650; }
+td.num { font-variant-numeric: tabular-nums; text-align: right; }
+th.num { text-align: right; }
+
+/* radio panel */
+.lcd {
+  background: var(--lcd-bg); color: var(--lcd-ink); border-radius: 8px;
+  padding: 12px 14px; font-family: var(--font-mono); display: flex; flex-direction: column; gap: 2px;
+}
+.lcd .row { display: flex; justify-content: space-between; gap: 10px; font-size: 0.82rem; }
+.lcd .freq { font-size: 1.7rem; font-weight: 700; letter-spacing: 0.02em; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; font-size: 0.9rem; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.keys button { padding: 9px 0; }
+.meter { height: 8px; background: var(--chip); border-radius: 4px; overflow: hidden; }
+.meter > span { display: block; height: 100%; background: var(--ok); border-radius: 4px; }
+.setting { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.92rem; }
+.setting input[type="number"], .setting input[type="text"] { width: 9.5rem; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; }
+.setting small { display: block; color: var(--muted); font-size: 0.8rem; }
+
+@media (max-width: 860px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+  .chain { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .feed li { grid-template-columns: minmax(0, 1fr); }
+  .feed .raw { grid-column: 1; }
+}
+</style>
+
+<div class="wrap">
+
+  <div class="top">
+    <h1>W2ASM bridge</h1>
+    <span class="sub">firmware 0.3 · up <span id="uptime">2 h 14 min</span></span>
+    <span class="spacer"></span>
+    <label class="sub" for="radioSel">Radio</label>
+    <select id="radioSel">
+      <option value="k6">Quansheng UV-K6 (KISS TNC)</option>
+      <option value="k6a">Quansheng UV-K6 (ACARS RX)</option>
+      <option value="dm">Baofeng DM-1701 (RadioFoundry)</option>
+    </select>
+  </div>
+
+  <div class="note"><strong>Design mock-up with sample data.</strong> Every callsign, packet and number here is invented. Green <em>built</em> tags mark data the bridge firmware already has; grey <em>proposed</em> tags mark things that would be new. Use the Radio menu to see how the page changes per radio.</div>
+
+  <section class="chain" aria-label="Link status">
+    <div class="link"><span class="name">Radio</span><span class="state"><span class="dot ok"></span><span id="lkRadio">Connected</span></span><span class="detail" id="lkRadioD">USB 36B7:FFFF · KISS</span></div>
+    <div class="link"><span class="name">USB health</span><span class="state"><span class="dot warn"></span>2 recoveries</span><span class="detail">0 reopens · last 41 min ago</span></div>
+    <div class="link"><span class="name">Phone</span><span class="state"><span class="dot ok" id="lkPhoneDot"></span><span id="lkPhone">aprs.fi connected</span></span><span class="detail" id="lkPhoneD">Bluetooth · 182 bytes per packet</span></div>
+    <div class="link"><span class="name">Wi-Fi</span><span class="state"><span class="dot"></span><span id="lkWifi">Off while APRS app is connected</span></span><span class="detail" id="lkWifiD">W2ASM-ACARS · 192.168.4.1</span></div>
+  </section>
+
+  <section class="stats" aria-label="Counters">
+    <div class="stat"><div class="n" id="stRx">128</div><div class="l">packets heard</div></div>
+    <div class="stat"><div class="n" id="stTx">9</div><div class="l">packets sent</div></div>
+    <div class="stat"><div class="n" id="stHeld">0</div><div class="l">held for phone</div></div>
+    <div class="stat"><div class="n">14</div><div class="l">stations heard</div></div>
+    <div class="stat alert"><div class="n">1</div><div class="l">send dropped by radio</div></div>
+    <div class="stat"><div class="n">3.92 V</div><div class="l">bridge battery</div></div>
+  </section>
+
+  <div class="grid">
+    <div class="col">
+
+      <section class="panel" aria-label="Traffic">
+        <header>
+          <h2>Traffic</h2><span class="tag live">built</span>
+          <span class="spacer"></span>
+          <div class="tabs" role="tablist">
+            <button role="tab" id="tabAprs" aria-selected="true">APRS</button>
+            <button role="tab" id="tabAcars" aria-selected="false">ACARS</button>
+          </div>
+        </header>
+        <div class="tools">
+          <input type="search" id="filter" placeholder="Filter by callsign or text" autocomplete="off">
+          <button id="pause" aria-pressed="false">Pause</button>
+        </div>
+        <ul class="feed" id="feed"></ul>
+        <div class="empty" id="feedEmpty" hidden>Nothing matches that filter.</div>
+      </section>
+
+      <section class="panel" aria-label="Stations heard">
+        <header><h2>Stations heard</h2><span class="tag plan">proposed</span></header>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Station</th><th>Last heard</th><th class="num">Packets</th><th>Via</th><th>Last report</th></tr></thead>
+            <tbody id="stations"></tbody>
+          </table>
+        </div>
+      </section>
+
+    </div>
+    <div class="col">
+
+      <section class="panel" aria-label="Radio">
+        <header><h2>Radio</h2><span class="tag plan" id="radioTag">proposed</span></header>
+        <div class="body">
+          <div class="lcd" aria-label="Radio display">
+            <div class="row"><span id="lcdMode">FM · KISS TNC</span><span id="lcdBatt">RX ONLY off</span></div>
+            <div class="freq" id="lcdFreq">144.390 00</div>
+            <div class="row"><span id="lcdL1">rx 128 · tx 9</span><span id="lcdL2">to 0 ov 0 re 0</span></div>
+          </div>
+          <dl class="kv" id="radioKv"></dl>
+          <div id="keypad" hidden>
+            <h2 style="margin-bottom:8px">Remote keys</h2>
+            <div class="keys">
+              <button>1</button><button>2</button><button>3</button><button>▲</button>
+              <button>4</button><button>5</button><button>6</button><button>▼</button>
+              <button>7</button><button>8</button><button>9</button><button>OK</button>
+              <button>*</button><button>0</button><button>#</button><button>Back</button>
+            </div>
+          </div>
+          <p class="sub" id="radioNote" style="margin:0;color:var(--muted);font-size:0.85rem"></p>
+        </div>
+      </section>
+
+      <section class="panel" aria-label="Packets held">
+        <header><h2>Held for the phone</h2><span class="tag live">built</span></header>
+        <div class="body">
+          <div class="setting"><span><span id="heldN">0</span> packets waiting<small>Kept while no APRS app is connected, replayed on connect.</small></span></div>
+          <div class="meter" aria-label="Buffer used"><span id="heldBar" style="width:0%"></span></div>
+          <div class="setting"><span>Buffer used</span><span id="heldPct">0% of 8 kB</span></div>
+          <div class="setting"><span>Oldest packet</span><span id="heldAge">none</span></div>
+          <button id="simPhone" aria-pressed="false">Simulate phone disconnecting</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-label="iGate">
+        <header><h2>iGate</h2><span class="tag plan">proposed</span></header>
+        <div class="body">
+          <div class="setting"><span>APRS-IS<small>Needs the bridge on your home Wi-Fi.</small></span><span>Not configured</span></div>
+          <div class="setting"><span>Gated to internet</span><span>0</span></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-label="Settings">
+        <header><h2>Settings</h2><span class="tag plan">proposed</span></header>
+        <div class="body">
+          <div class="setting"><label for="sName">Bluetooth name</label><input id="sName" type="text" value="W2ASM K6 TNC"></div>
+          <div class="setting"><label for="sAge">Drop held packets after<small>minutes, 0 = keep until full</small></label><input id="sAge" type="number" min="0" value="30"></div>
+          <div class="setting"><label for="sGap">Extra gap between sends<small>milliseconds</small></label><input id="sGap" type="number" min="0" value="400"></div>
+          <div class="setting"><label for="sPass">Wi-Fi password<small>empty = open network</small></label><input id="sPass" type="text" value="" placeholder="open"></div>
+          <p class="sub" style="margin:0;color:var(--muted);font-size:0.85rem">Today these are build-time options. Changing them from the page means storing them on the bridge.</p>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+
+  // ---- sample data: all invented -------------------------------------------
+  var APRS = [
+    { dir: "rx", call: "N0AAA-9", kind: "position", raw: "N0AAA-9>APRS,WIDE1-1,WIDE2-1:!5142.50N/00000.20W>Mobile, 45 mph" },
+    { dir: "rx", call: "K0BBB-7", kind: "position", raw: "K0BBB-7>APK004,WIDE1-1:=5144.10N/00059.00W[On foot" },
+    { dir: "rx", call: "W0CCC-1", kind: "digipeater beacon", raw: "W0CCC-1>APN391:!5147.00N/00057.50W#PHG5360 Fill-in digi" },
+    { dir: "tx", call: "W2ASM-7", kind: "position (sent)", raw: "W2ASM-7>APZQBK,WIDE1-1:=5143.00N/00059.60W[K6 bridge" },
+    { dir: "rx", call: "N0DDD", kind: "message to W2ASM-7", raw: "N0DDD>APRS,WIDE2-1::W2ASM-7  :Copy your beacon, 5 by 9{12" },
+    { dir: "tx", call: "W2ASM-7", kind: "ack (sent)", raw: "W2ASM-7>APZQBK::N0DDD    :ack12" },
+    { dir: "rx", call: "K0EEE-13", kind: "weather", raw: "K0EEE-13>APRS:@301815z5139.80N/00001.90W_180/006g012t048h61b10182" },
+    { dir: "rx", call: "N0FFF-2", kind: "object", raw: "N0FFF-2>APRS:;NET-2M   *301800z5145.00N/00058.00WrWeekly net 146.52" }
+  ];
+  var ACARS = [
+    { dir: "rx", call: "N100XA", kind: "UA0123 · H1 · message to/from terminal", raw: "#M1BPOS N5128.1W00027.3,EGLL,1423,350,-52\nFOB 18.4 ETA 1512" },
+    { dir: "rx", call: "N200XB", kind: "DL0042 · Q0 · link test", raw: "" },
+    { dir: "rx", call: "N300XC", kind: "B60055 · 5Z · airline designated", raw: "OS EGLL /GATE B22 ARR 1418" },
+    { dir: "rx", call: "N400XD", kind: "uplink · _d · no information (ack)", raw: "" }
+  ];
+  var STATIONS = [
+    ["N0AAA-9", "12 s", 31, "WIDE1-1", "Mobile, 45 mph"],
+    ["K0BBB-7", "48 s", 12, "direct", "On foot"],
+    ["W0CCC-1", "3 min", 22, "direct", "Fill-in digi"],
+    ["N0DDD", "6 min", 4, "WIDE2-1", "Message"],
+    ["K0EEE-13", "9 min", 18, "direct", "Weather, 48 °F"],
+    ["N0FFF-2", "14 min", 6, "WIDE2-1", "Object NET-2M"]
+  ];
+  var RADIOS = {
+    k6: {
+      radio: "Connected", detail: "USB 36B7:FFFF · KISS", tag: "proposed",
+      mode: "FM · KISS TNC", batt: "RX ONLY off", freq: "144.390 00",
+      l1: "rx 128 · tx 9", l2: "to 0 ov 0 re 0", keys: false, feed: "aprs",
+      kv: [["Firmware", "F4HWN Fusion v7"], ["App", "KISS TNC 1.1"], ["Modem", "1200 baud AFSK"], ["Data in", "packets only"]],
+      note: "The Quansheng only sends packets over USB. Frequency and counters would need the radio app to report them; this panel shows what that could look like."
+    },
+    k6a: {
+      radio: "Connected", detail: "USB 36B7:FFFF · ACARS", tag: "proposed",
+      mode: "AM · ACARS RX", batt: "SYN 41 CRC 3", freq: "131.550 00",
+      l1: "RX 38 · FIX 2", l2: "to 0 ov 0 re 0", keys: false, feed: "acars",
+      kv: [["Firmware", "F4HWN Fusion v7"], ["App", "ACARS RX 0.3 (patched)"], ["Modem", "2400 bit/s MSK, AM"], ["Data in", "decoded blocks"]],
+      note: "Receive only. Needs the patched ACARS RX app, which is written but not built yet."
+    },
+    dm: {
+      radio: "Connected", detail: "USB 1FC9:0094 · KISS + debug link", tag: "proposed",
+      mode: "FM · APRS", batt: "7.9 V  82%", freq: "144.390 00",
+      l1: "Zone 1 · Ch 3 APRS", l2: "1 W · SQL 3", keys: true, feed: "aprs",
+      kv: [["Firmware", "RadioFoundry"], ["Radio", "Baofeng DM-1701"], ["Channel", "APRS (zone 1, 3)"], ["Power", "1 W"], ["Battery", "7.9 V"], ["GPS", "from phone"]],
+      note: "RadioFoundry's debug link reports state and accepts key presses, so the page could mirror the radio and drive it. Not tried on a radio."
+    }
+  };
+
+  // ---- rendering -----------------------------------------------------------
+  var feedSel = "aprs", paused = false, phoneGone = false, held = 0, rx = 128, tx = 9, tick = 0;
+  var feed = $("feed");
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function clock(d) {
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+  function addPacket(p, ageSec, top) {
+    var li = el("li");
+    li.appendChild(el("time", null, clock(new Date(Date.now() - ageSec * 1000))));
+    var hd = el("div", "hd");
+    hd.appendChild(el("span", "call", p.call));
+    hd.appendChild(el("span", "dir " + p.dir, p.dir === "rx" ? "↓ heard" : "↑ sent"));
+    hd.appendChild(el("span", "kind", p.kind));
+    if (phoneGone && p.dir === "rx" && feedSel === "aprs") hd.appendChild(el("span", "held", "held"));
+    li.appendChild(hd);
+    if (p.raw) li.appendChild(el("div", "raw", p.raw));
+    li.dataset.hay = (p.call + " " + p.kind + " " + p.raw).toUpperCase();
+    if (top && feed.firstChild) feed.insertBefore(li, feed.firstChild); else feed.appendChild(li);
+    while (feed.children.length > 60) feed.removeChild(feed.lastChild);
+  }
+  function fillFeed() {
+    feed.textContent = "";
+    var src = feedSel === "aprs" ? APRS : ACARS;
+    for (var i = 0; i < src.length; i++) addPacket(src[i], 8 + i * 37, false);
+    applyFilter();
+  }
+  function applyFilter() {
+    var q = $("filter").value.trim().toUpperCase(), shown = 0;
+    for (var i = 0; i < feed.children.length; i++) {
+      var hit = !q || feed.children[i].dataset.hay.indexOf(q) !== -1;
+      feed.children[i].hidden = !hit;
+      if (hit) shown++;
+    }
+    $("feedEmpty").hidden = shown > 0;
+  }
+  function setTab(which) {
+    feedSel = which;
+    $("tabAprs").setAttribute("aria-selected", String(which === "aprs"));
+    $("tabAcars").setAttribute("aria-selected", String(which === "acars"));
+    fillFeed();
+  }
+  function fillStations() {
+    var tb = $("stations");
+    tb.textContent = "";
+    STATIONS.forEach(function (s) {
+      var tr = el("tr");
+      tr.appendChild(el("td", null, s[0]));
+      tr.appendChild(el("td", null, s[1] + " ago"));
+      tr.appendChild(el("td", "num", String(s[2])));
+      tr.appendChild(el("td", null, s[3]));
+      tr.appendChild(el("td", null, s[4]));
+      tb.appendChild(tr);
+    });
+  }
+  function setRadio(key) {
+    var r = RADIOS[key];
+    $("lkRadio").textContent = r.radio;
+    $("lkRadioD").textContent = r.detail;
+    $("lcdMode").textContent = r.mode;
+    $("lcdBatt").textContent = r.batt;
+    $("lcdFreq").textContent = r.freq;
+    $("lcdL1").textContent = r.l1;
+    $("lcdL2").textContent = r.l2;
+    $("keypad").hidden = !r.keys;
+    $("radioNote").textContent = r.note;
+    var kv = $("radioKv");
+    kv.textContent = "";
+    r.kv.forEach(function (row) {
+      kv.appendChild(el("dt", null, row[0]));
+      kv.appendChild(el("dd", null, row[1]));
+    });
+    setTab(r.feed);
+  }
+  function showHeld() {
+    $("stHeld").textContent = String(held);
+    $("heldN").textContent = String(held);
+    var pct = Math.min(100, Math.round(held * 1.3));
+    $("heldBar").style.width = pct + "%";
+    $("heldPct").textContent = pct + "% of 8 kB";
+    $("heldAge").textContent = held ? Math.max(1, Math.round(held * 0.4)) + " min" : "none";
+  }
+  function setPhone(gone) {
+    phoneGone = gone;
+    $("simPhone").setAttribute("aria-pressed", String(gone));
+    $("simPhone").textContent = gone ? "Simulate phone reconnecting" : "Simulate phone disconnecting";
+    $("lkPhone").textContent = gone ? "No app connected" : "aprs.fi connected";
+    $("lkPhoneD").textContent = gone ? "Advertising as W2ASM K6 TNC" : "Bluetooth · 182 bytes per packet";
+    $("lkPhoneDot").className = "dot " + (gone ? "" : "ok");
+    $("lkWifi").textContent = gone ? "Access point on" : "Off while APRS app is connected";
+    if (!gone) { held = 0; }
+    showHeld();
+  }
+
+  // ---- events --------------------------------------------------------------
+  $("tabAprs").addEventListener("click", function () { setTab("aprs"); });
+  $("tabAcars").addEventListener("click", function () { setTab("acars"); });
+  $("filter").addEventListener("input", applyFilter);
+  $("pause").addEventListener("click", function () {
+    paused = !paused;
+    this.setAttribute("aria-pressed", String(paused));
+    this.textContent = paused ? "Resume" : "Pause";
+  });
+  $("radioSel").addEventListener("change", function () { setRadio(this.value); });
+  $("simPhone").addEventListener("click", function () { setPhone(!phoneGone); });
+
+  // a new sample packet every few seconds, so the page moves like the real one
+  setInterval(function () {
+    if (paused) return;
+    var src = feedSel === "aprs" ? APRS : ACARS;
+    var p = src[tick++ % src.length];
+    addPacket(p, 0, true);
+    if (p.dir === "rx") { rx++; if (phoneGone && feedSel === "aprs") held++; } else { tx++; }
+    $("stRx").textContent = String(rx);
+    $("stTx").textContent = String(tx);
+    showHeld();
+    applyFilter();
+  }, 3500);
+
+  fillStations();
+  setRadio("k6");
+  showHeld();
+})();
+</script>

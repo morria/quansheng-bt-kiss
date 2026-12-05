@@ -110,7 +110,7 @@ carries the result.
 small patch makes it write each block that passed its checksum to USB, as it
 was on the air with parity cleared: `SOH mode address[7] ack label[2]
 block-id [STX text] ETX|ETB`. The patch is on the local branch
-`acars-usb-output` of `/Users/asm/d/uv-k1-k5v3-firmware-custom` (ACARS RX
+`acars-usb-output` of a checkout of `uv-k1-k5v3-firmware-custom` (ACARS RX
 0.3). ACARS RX 0.2 is 3564 of 4096 bytes; a clang estimate puts the patch at
 about 65 bytes. Building it needs `arm-none-eabi-gcc` or the repo's Docker
 image, neither of which is set up on this Mac. Installing the app on the

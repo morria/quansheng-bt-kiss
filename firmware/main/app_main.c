@@ -20,6 +20,7 @@
 #include "bridge.h"
 #include "led.h"
 #include "power.h"
+#include "timepos.h"
 #include "usb_link.h"
 #include "wifi_web.h"
 
@@ -78,8 +79,11 @@ static bool acars_poll(void)
     static size_t line_len, line_off;
 
     bool kiss_app = atomic_load(&s_bridge.ble_subscribed);
-    if (wifi_web_enabled() == kiss_app) {
-        wifi_web_set_enabled(!kiss_app);
+    /* ...unless a radio is waiting for the time, which only the page (or
+     * SNTP) can give it. */
+    bool wifi_on = !kiss_app || timepos_wants_time();
+    if (wifi_web_enabled() != wifi_on) {
+        wifi_web_set_enabled(wifi_on);
     }
 
     bool sub = ble_link_text_subscribed();
@@ -144,6 +148,7 @@ void app_main(void)
         .usb_tx = usb_link_op_tx,
         .ble_notify = ble_link_op_notify,
         .now_ms = op_now_ms,
+        .aux_frame = timepos_aux_frame,
     };
     const bridge_cfg_t cfg = {
 #if CONFIG_QBK_TX_PACING
@@ -160,6 +165,7 @@ void app_main(void)
     bridge_init(&s_bridge, &ops, &cfg);
 
     led_start(&s_bridge);
+    timepos_init();
 #if CONFIG_QBK_ACARS
     acars_hub_init();
 #endif

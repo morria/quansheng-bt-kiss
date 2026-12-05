@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>ACARS · K6 bridge</title>
+<title>W2ASM bridge</title>
 <style>
 /* Served from the bridge's own access point: no internet, so no web fonts
    and no libraries. One column, newest message on top. */
@@ -66,6 +66,17 @@ pre {
   font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 pre:empty { display: none; }
+.tp { max-width: 760px; margin: 12px auto 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.tp h2 { font-size: .8rem; margin: 0; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.tp dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin: 0; font-size: .92rem; }
+.tp dt { color: var(--muted); } .tp dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.tp .warn { color: var(--bad); }
+.tp summary { cursor: pointer; color: var(--accent); font-size: .92rem; }
+.tp form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 8px; }
+.tp label { display: flex; flex-direction: column; gap: 3px; font-size: .82rem; color: var(--muted); }
+.tp input { font: inherit; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); min-width: 0; }
+.tp .row { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.tp .msg2 { font-size: .85rem; color: var(--muted); }
 .empty { color: var(--muted); padding: 28px 4px; text-align: center; }
 .empty b { color: var(--ink); display: block; margin-bottom: 6px; }
 </style>
@@ -73,7 +84,7 @@ pre:empty { display: none; }
 <body>
 <header>
   <div class="top">
-    <h1>ACARS</h1>
+    <h1>W2ASM bridge</h1>
     <span class="state"><span class="dot" id="dot"></span><span id="state">Connecting…</span></span>
     <span class="count" id="count"></span>
   </div>
@@ -82,8 +93,26 @@ pre:empty { display: none; }
     <button id="pause" aria-pressed="false">Pause</button>
   </div>
 </header>
+<section class="tp" id="tp" aria-label="Time and position for the radio">
+  <h2>Time and position for the radio</h2>
+  <dl>
+    <dt>Clock</dt><dd id="tpClock">not set yet</dd>
+    <dt>Position</dt><dd id="tpPos">…</dd>
+    <dt>Feeding radio</dt><dd id="tpFeed">…</dd>
+  </dl>
+  <details>
+    <summary>Set or change position</summary>
+    <form id="tpForm">
+      <label>Grid locator<input id="tpGrid" autocomplete="off" autocapitalize="characters" placeholder="e.g. IO91xl"></label>
+      <label>Altitude, m<input id="tpAlt" inputmode="decimal" autocomplete="off"></label>
+      <label>or latitude<input id="tpLat" inputmode="decimal" autocomplete="off" placeholder="degrees, north +"></label>
+      <label>longitude<input id="tpLon" inputmode="decimal" autocomplete="off" placeholder="degrees, east +"></label>
+      <div class="row"><button type="submit">Save position</button><button type="button" id="tpClear">Clear position</button><button type="button" id="tpToggle">…</button><span class="msg2" id="tpMsg"></span></div>
+    </form>
+  </details>
+</section>
 <main id="list">
-  <div class="empty" id="empty"><b>No messages yet</b>On the radio: an AM channel on an ACARS frequency (131.550 MHz in the US), then launch ACARS RX. Messages appear here as the radio decodes them.</div>
+  <div class="empty" id="empty"><b>No ACARS messages yet</b>On a Quansheng: an AM channel on an ACARS frequency (131.550 MHz in the US), then launch ACARS RX. Messages appear here as the radio decodes them.</div>
 </main>
 <script>
 (function () {
@@ -179,6 +208,80 @@ pre:empty { display: none; }
       })
       .catch(function () {});
   }
+  // ---- time and position for a radio without GPS --------------------------
+  var feedOn = true;
+  function ago(s) {
+    if (s < 90) return s + " s ago";
+    if (s < 5400) return Math.round(s / 60) + " min ago";
+    return Math.round(s / 3600) + " h ago";
+  }
+  function showTp(t) {
+    var clock = document.getElementById("tpClock");
+    if (t.time_source === "none") {
+      clock.textContent = "not set yet";
+      clock.className = "warn";
+    } else {
+      var d = new Date(t.unix_s * 1000);
+      clock.className = "";
+      clock.textContent = d.toISOString().slice(11, 19) + " UTC, from " +
+        (t.time_source === "sntp" ? "the internet (SNTP)" : "this phone") + ", set " + ago(t.time_set_age_s);
+    }
+    var pos = document.getElementById("tpPos");
+    if (t.pos_set) {
+      pos.className = "";
+      pos.textContent = t.grid + " · " + t.lat.toFixed(4) + ", " + t.lon.toFixed(4) + " · " + t.alt_m.toFixed(0) + " m";
+    } else {
+      pos.className = "warn";
+      pos.textContent = "Position not set. Enter it below.";
+    }
+    document.getElementById("tpClear").hidden = !t.pos_set;
+    var f = document.getElementById("tpFeed");
+    f.className = "";
+    if (!t.feed_on) f.textContent = "off";
+    else if (!t.radio_takes_it) f.textContent = "no (this radio does not take a position)";
+    else if (!t.pos_set) { f.textContent = "waiting for a position"; f.className = "warn"; }
+    else if (!t.feeding) { f.textContent = "waiting for the clock"; f.className = "warn"; }
+    else f.textContent = "yes, " + t.sentences + " sentences sent";
+    feedOn = t.feed_on;
+    document.getElementById("tpToggle").textContent = feedOn ? "Stop feeding" : "Start feeding";
+  }
+  function tpGet() {
+    fetch("/api/timepos", { cache: "no-store" }).then(function (r) { return r.json(); }).then(showTp).catch(function () {});
+  }
+  function tpSendClock() {
+    // The page is plain HTTP, so the browser will not share its location,
+    // but its clock is enough for the radio's satellite predictions.
+    fetch("/api/time?ms=" + Date.now(), { method: "POST" }).then(function (r) { return r.json(); }).then(showTp).catch(function () {});
+  }
+  document.getElementById("tpForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var q = [], g = document.getElementById("tpGrid").value.trim();
+    var la = document.getElementById("tpLat").value.trim(), lo = document.getElementById("tpLon").value.trim();
+    var al = document.getElementById("tpAlt").value.trim();
+    if (g) q.push("grid=" + encodeURIComponent(g));
+    else if (la && lo) { q.push("lat=" + encodeURIComponent(la)); q.push("lon=" + encodeURIComponent(lo)); }
+    if (al) q.push("alt=" + encodeURIComponent(al));
+    var msg = document.getElementById("tpMsg");
+    if (!q.length) { msg.textContent = "Enter a locator, or a latitude and longitude."; return; }
+    fetch("/api/position?" + q.join("&"), { method: "POST" })
+      .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+      .then(function (t) { showTp(t); msg.textContent = "Saved."; })
+      .catch(function () { msg.textContent = "Not saved: check the values."; });
+  });
+  document.getElementById("tpClear").addEventListener("click", function () {
+    fetch("/api/position?clear=1", { method: "POST" })
+      .then(function (r) { return r.json(); })
+      .then(function (t) { showTp(t); document.getElementById("tpMsg").textContent = "Position erased from the bridge."; })
+      .catch(function () {});
+  });
+  document.getElementById("tpToggle").addEventListener("click", function () {
+    fetch("/api/position?feed=" + (feedOn ? "0" : "1"), { method: "POST" })
+      .then(function (r) { return r.json(); }).then(showTp).catch(function () {});
+  });
+  tpSendClock();
+  setInterval(tpSendClock, 60000);
+  setInterval(tpGet, 5000);
+
   filter.addEventListener("input", applyFilter);
   pauseBtn.addEventListener("click", function () {
     paused = !paused;

@@ -33,9 +33,9 @@ def run(extra, feed=b"", seconds=2.0):
 
 
 def test_monitor_decodes_and_sends_nothing():
-    heard = kiss_data(ax25_ui("N0CALL-9", "APRS", ["WIDE1-1"], b"!4041.00N/"))
+    heard = kiss_data(ax25_ui("N0CALL-9", "APRS", ["WIDE1-1"], b"!5128.00N/"))
     out, got = run([], feed=heard[:10] + heard[10:])
-    assert "RX  N0CALL-9>APRS,WIDE1-1:!4041.00N/" in out
+    assert "RX  N0CALL-9>APRS,WIDE1-1:!5128.00N/" in out
     assert "RX ONLY" in out
     assert got == b""
 

@@ -19,16 +19,39 @@ PAGE = os.path.join(os.path.dirname(__file__), "..", "..", "firmware", "main",
                     "web", "index.html")
 START = time.time()
 
+# Stand-in for firmware/main/timepos.c (no grid maths here: the locator is
+# only echoed back).
+STATE = {"source": "none", "set_at": 0.0, "pos_set": False, "lat": 0.0,
+         "lon": 0.0, "alt": 0.0, "grid": "", "feed": True}
+
+
+def timepos():
+    known = STATE["source"] != "none"
+    out = {"time_source": STATE["source"],
+           "time_set_age_s": int(time.time() - STATE["set_at"]) if known else 0,
+           "unix_s": int(time.time()) if known else 0,
+           "pos_set": STATE["pos_set"], "feed_on": STATE["feed"],
+           "radio_takes_it": True,
+           "feeding": STATE["feed"] and known and STATE["pos_set"],
+           "sentences": 0}
+    if STATE["pos_set"]:
+        out.update(lat=STATE["lat"], lon=STATE["lon"], alt_m=STATE["alt"],
+                   grid=STATE["grid"] or "??")
+    if out["feeding"]:
+        out["sentences"] = int((time.time() - STATE["set_at"]) * 2)
+    return out
+
+
 SAMPLES = [
     ("N12345", "UA0123", "H1", "3", "down", "M01A", False,
-     "#M1BPOS N4042.1W07354.3,KJFK,1423,350,-52\nFOB 18.4 ETA 1512"),
+     "#M1BPOS N5128.1W00027.3,EGLL,1423,350,-52\nFOB 18.4 ETA 1512"),
     ("N54321", "", "_d", "B", "up", "", False, ""),
     ("N801DL", "DL0042", "Q0", "5", "down", "S12A", False, ""),
     ("G-VABC", "VS0003", "5Z", "1", "down", "M33A", False,
-     "OS KJFK /GATE B22 ARR 1418 BAGS CAROUSEL 4"),
+     "OS EGLL /GATE B22 ARR 1418 BAGS CAROUSEL 4"),
     ("N990JB", "", "RA", "C", "up", "", True,
-     "QUJFKOPB6~1PDC 045 B6 1234 A320 KJFK-KBOS\nCLEARED AS FILED\nSQUAWK 4321"),
-    ("C-FTJP", "AC0756", "QA", "2", "down", "D04A", False, "KJFK1402"),
+     "QULHROPB6~1PDC 045 B6 1234 A320 EGLL-EGPH\nCLEARED AS FILED\nSQUAWK 4321"),
+    ("C-FTJP", "AC0756", "QA", "2", "down", "D04A", False, "EGLL1402"),
 ]
 
 
@@ -76,8 +99,34 @@ class Handler(BaseHTTPRequestHandler):
                                   "usb_id": "36b7:ffff",
                                   "acars_last_seq": last}),
                       "application/json")
+        elif url.path == "/api/timepos":
+            self.send(json.dumps(timepos()), "application/json")
         else:
             self.send_error(404)
+
+    def do_POST(self):
+        url = urlparse(self.path)
+        q = parse_qs(url.query)
+        if url.path == "/api/time":
+            STATE["set_at"] = time.time()
+            STATE["source"] = "phone"
+        elif url.path == "/api/position":
+            if "clear" in q:
+                STATE.update(pos_set=False, lat=0.0, lon=0.0, alt=0.0, grid="")
+            if "grid" in q:
+                STATE["grid"] = q["grid"][0][:6]
+                STATE["pos_set"] = True
+            if "lat" in q and "lon" in q:
+                STATE["lat"], STATE["lon"] = float(q["lat"][0]), float(q["lon"][0])
+                STATE["pos_set"] = True
+            if "alt" in q:
+                STATE["alt"] = float(q["alt"][0])
+            if "feed" in q:
+                STATE["feed"] = q["feed"][0] == "1"
+        else:
+            self.send_error(404)
+            return
+        self.send(json.dumps(timepos()), "application/json")
 
 
 def main():

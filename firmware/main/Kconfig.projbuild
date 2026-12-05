@@ -99,6 +99,16 @@ menu "Quansheng BT KISS bridge"
         default ""
         depends on QBK_ACARS
 
+    config QBK_POSITION_FEED_ANY_RADIO
+        bool "Feed time and position to any radio, not only the DM-1701"
+        default n
+        help
+            By default the bridge feeds NMEA only to a radio that enumerates
+            as 1FC9:0094 (RadioFoundry in USB serial mode, e.g. the Baofeng
+            DM-1701). The Quansheng's KISS app ignores such frames, so
+            leave this off unless you are testing another RadioFoundry
+            radio whose USB ID differs.
+
     config QBK_IDLE_SLEEP_MIN
         int "Deep sleep after N minutes with no phone and no radio (0 = never)"
         default 0

@@ -145,6 +145,48 @@ roughly doubles the ESP32's current draw; the label descriptions on the page
 are a short list from memory, not an authoritative table; frequency and
 signal level are not sent by the radio.
 
+## Time and position for a radio without GPS
+
+A Baofeng DM-1701 running RadioFoundry has no GPS, so its satellite tracker
+(Tools > Satellites) and APRS beacons have neither a clock nor a position.
+The bridge can supply both.
+
+- **What it sends:** `$GPRMC` (date, time, position) and `$GPGGA`
+  (altitude), once a second each, inside KISS SetHardware `N` frames:
+  `C0 06 'N' $GP...*hh C0`. That is the format RadioFoundry's host port
+  takes (`core/aprs/aprs_host.c`); the radio counts a fix fresh for 60 s
+  and forgets it at power-off.
+- **Only to that radio:** frames go out only when the USB device is
+  1FC9:0094 (RadioFoundry in serial mode). The Quansheng is never sent
+  them. `QBK_POSITION_FEED_ANY_RADIO` overrides the check for testing.
+- **Clock, best source first:** SNTP when the bridge is on home Wi-Fi
+  (`QBK_WIFI_STA_SSID`); else the phone, whose clock the bridge's web page
+  posts when it loads and every minute; after that the ESP32's own clock
+  carries on. **Nothing is sent until the clock has been set once.** The
+  page shows the source and how long ago it was set.
+- **Position:** none is compiled into the firmware. It starts unset, and
+  the phone sets it on the page with a grid locator or latitude/longitude
+  and altitude. It is then kept in NVS until **Clear position** erases it.
+  The page is plain HTTP, so a browser will not share the phone's location
+  with it. **Nothing is sent until both the clock and a position are set.**
+- **Never inside a phone's frame:** the bridge task is the only writer to
+  the radio and writes whole KISS frames. Its own frames are fetched only
+  when no phone frame is due.
+- **Wi-Fi stays on until the clock is set.** Normally Wi-Fi turns off while
+  an APRS app is connected; with a DM-1701 attached and no clock yet, it
+  stays on so the page can be opened.
+
+On the radio: **Tools > APRS > KISS on USB** on (the host port ignores both
+KISS frames and `$` lines without it), and **Settings > Location > Position
+source** = Computer (or Auto). Then Tools > Position should show a fix and
+Tools > Satellites should stop saying the time is unavailable.
+
+HTTP: `GET /api/timepos`, `POST /api/time?ms=<Unix ms>`,
+`POST /api/position?grid=IO91xl&alt=46` (or `lat=`/`lon=`), `?clear=1`,
+`?feed=0|1`.
+
+Built and host tested; not yet run against a DM-1701.
+
 ## Build
 
 ### Host tests (Mac, no hardware)
@@ -155,7 +197,7 @@ cmake --build test/host/build
 ctest --test-dir test/host/build --output-on-failure
 ```
 
-Five suites: ACARS block parsing, store and JSON; KISS framing and escaping (including truncated frames, bad
+Six suites: NMEA sentences, UTC and grid locators; ACARS block parsing, store and JSON; KISS framing and escaping (including truncated frames, bad
 escapes, overflow), the ring buffer (including a two-thread SPSC run of 2 M
 bytes), MTU chunking (a worst-case frame split and reassembled at every MTU
 from 23 to 517), and the pump end to end with mock USB/BLE.

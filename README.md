@@ -280,6 +280,38 @@ Work outward from the radio, staying off the air until the last step.
 If you have a USB-UART adapter, put it on D6/D7 during steps 4–6: the
 `recov` and `reopen` counters tell you which recovery path ran.
 
+## Troubleshooting
+
+**Works on USB power, not on battery; LED flashes for a while, then stops;
+no Bluetooth.** The cell is flat. A LiPo is empty at about 3.0 V, and below
+that the XIAO cannot hold its 3.3 V rail: the chip starts, the radio's
+current burst pulls the voltage down, and it resets before it ever
+advertises. A reading of 2.6 V at the battery pads is this case (first
+seen 2026-12-05). Charge it over USB with the switch in the position that
+connects the cell to the board (ON, or CHARGE with the boost wiring); the
+XIAO charges slowly, so allow 6 to 10 hours. If the cell does not come back
+above 3.0 V within an hour, or is puffy or warm, replace it. If the cell
+reads healthy with the switch off but low with it on, look for a bad joint
+between cell and board.
+
+The firmware cannot see the battery on a plain XIAO, so it runs the cell
+down until it drops. With the Wi-Fi access point on, a 500 mAh cell lasts
+roughly 4 hours (estimate, not measured).
+
+**The bridge does not show up on the Mac's USB.** Expected while the
+firmware runs: its USB port is a host port. It still charges. To flash,
+hold BOOT while plugging in.
+
+### Queued firmware ideas (not built)
+
+- Low-battery shutdown at about 3.3 V, with the level shown on the page.
+  Needs a two-resistor divider from the cell to a spare ADC pin.
+- Wi-Fi off by default on battery, or off after a few minutes with nobody
+  joined. The access point roughly doubles the draw.
+- Turn on the idle deep sleep by default (`QBK_IDLE_SLEEP_MIN`).
+- A way to switch the 5 V boost (USB VBUS) off for radios that do not need
+  it, such as the DM-1701. Needs the boost's enable pin on a GPIO.
+
 ## Open questions
 
 Things I could not settle without hardware or a measurement, most important

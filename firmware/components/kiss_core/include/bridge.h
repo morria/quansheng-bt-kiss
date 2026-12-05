@@ -47,6 +47,7 @@ extern "C" {
 #define BRIDGE_USB_TX_RETRIES 3   /* failed USB writes before a frame drops */
 #define BRIDGE_BACKLOG_CAP   8192 /* frames kept for an absent phone      */
 #define BRIDGE_BACKLOG_HDR   6    /* per frame: length (2) + time (4)     */
+#define BRIDGE_AUX_MAX       128  /* largest frame aux_frame may return   */
 /* Wire size of the largest frame we forward (command byte + 329 bytes). */
 #define BRIDGE_FRAME_WIRE_MAX KISS_ENCODED_MAX(KISS_MAX_FRAME)
 
@@ -57,6 +58,13 @@ typedef struct {
     int (*ble_notify)(void *ctx, const uint8_t *data, size_t len);
     uint32_t (*now_ms)(void *ctx);
     void *ctx;
+    /* Optional. Asked by the bridge task whenever the USB link is free:
+     * write one complete KISS frame of the bridge's own (FEND..FEND) into
+     * `out` and return its length, or 0 for nothing to send. Used to feed
+     * the radio time and position. Because the bridge task is the only USB
+     * writer and writes whole frames, such a frame can never land inside
+     * one the phone is sending. */
+    size_t (*aux_frame)(void *ctx, uint8_t *out, size_t cap);
 } bridge_ops_t;
 
 typedef struct {
@@ -82,6 +90,7 @@ typedef struct {
     uint32_t frames_dropped_full; /* queue toward radio full               */
     uint32_t frames_dropped_usb;  /* USB writes failed BRIDGE_USB_TX_RETRIES */
     uint32_t usb_tx_errors;
+    uint32_t aux_frames_to_radio; /* the bridge's own frames (time, position) */
     uint32_t phone_bad_frames;    /* overflow / bad escape from the phone  */
 } bridge_stats_t;
 

@@ -57,7 +57,7 @@ static void setup_cfg(bool pace, bool backlog, uint32_t max_age_ms)
 {
     memset(&w, 0, sizeof w);
     w.now = 1000;
-    const bridge_ops_t ops = { usb_tx, ble_notify, now_ms, NULL };
+    const bridge_ops_t ops = { usb_tx, ble_notify, now_ms, NULL, NULL };
     const bridge_cfg_t cfg = { .pace_tx = pace, .tx_margin_ms = 400,
                                .backlog = backlog,
                                .backlog_max_age_ms = max_age_ms };
@@ -331,6 +331,135 @@ static void disconnect_resets_partial_phone_frame(void)
     CHECK_MEM(w.usb, ok, sizeof ok);
 }
 
+/* ---- the bridge's own frames (time and position) -------------------------- */
+
+static int aux_budget;      /* frames the mock source still has to offer */
+static int aux_asked;
+
+static size_t aux_frame(void *ctx, uint8_t *out, size_t cap)
+{
+    (void)ctx;
+    aux_asked++;
+    if (aux_budget <= 0) {
+        return 0;
+    }
+    aux_budget--;
+    const uint8_t f[] = { 0xC0, 0x06, 'N', '$', 'G', 'P', 0xC0 };
+    if (cap < sizeof f) {
+        return 0;
+    }
+    memcpy(out, f, sizeof f);
+    return sizeof f;
+}
+
+static void setup_aux(bool pace)
+{
+    memset(&w, 0, sizeof w);
+    w.now = 1000;
+    const bridge_ops_t ops = { usb_tx, ble_notify, now_ms, NULL, aux_frame };
+    const bridge_cfg_t cfg = { .pace_tx = pace, .tx_margin_ms = 400 };
+    bridge_init(&b, &ops, &cfg);
+    bridge_set_usb_open(&b, true);
+    bridge_set_ble_connected(&b, true);
+    bridge_set_ble_subscribed(&b, true);
+    aux_budget = 0;
+    aux_asked = 0;
+}
+
+/* Walk the bytes written to the radio: every write must be one whole frame,
+ * so the stream is a clean sequence of FEND..FEND with nothing interleaved. */
+static void check_usb_stream_is_whole_frames(void)
+{
+    size_t off = 0;
+    for (int i = 0; i < w.n_usb_writes; i++) {
+        size_t n = w.usb_writes[i];
+        CHECK(n >= 2);
+        CHECK_EQ(w.usb[off], 0xC0);
+        CHECK_EQ(w.usb[off + n - 1], 0xC0);
+        for (size_t k = 1; k + 1 < n; k++) {
+            CHECK(w.usb[off + k] != 0xC0);
+        }
+        off += n;
+    }
+    CHECK_EQ(off, w.usb_len);
+}
+
+static void aux_frames_go_out_when_idle(void)
+{
+    setup_aux(false);
+    aux_budget = 3;
+    drain();
+    CHECK_EQ(w.n_usb_writes, 3);
+    CHECK_EQ(b.stats.aux_frames_to_radio, 3);
+    check_usb_stream_is_whole_frames();
+}
+
+static void aux_never_lands_inside_a_phone_frame(void)
+{
+    setup_aux(false);
+    uint8_t wire[700];
+    size_t n = make_frame(wire, sizeof wire, 0x20, 200);
+    aux_budget = 1000;                  /* always something to offer */
+    /* the phone's frame arrives in 20-byte writes, with polls in between */
+    for (size_t off = 0; off < n; off += 20) {
+        bridge_on_ble_write(&b, wire + off, n - off < 20 ? n - off : 20);
+        bridge_poll(&b);
+        bridge_poll(&b);
+    }
+    for (int i = 0; i < 5; i++) {
+        bridge_poll(&b);
+    }
+    check_usb_stream_is_whole_frames();
+    /* the phone's frame is in there exactly once, unbroken */
+    int found = 0;
+    size_t off = 0;
+    for (int i = 0; i < w.n_usb_writes; i++) {
+        if (w.usb_writes[i] == n && memcmp(w.usb + off, wire, n) == 0) {
+            found++;
+        }
+        off += w.usb_writes[i];
+    }
+    CHECK_EQ(found, 1);
+    CHECK(b.stats.aux_frames_to_radio > 5);
+}
+
+static void aux_fills_the_pacing_gap_and_phone_frames_come_first(void)
+{
+    setup_aux(true);
+    uint8_t wire[200];
+    size_t n = make_frame(wire, sizeof wire, 1, 60);
+    bridge_on_ble_write(&b, wire, n);
+    bridge_on_ble_write(&b, wire, n);
+    aux_budget = 2;
+    drain();
+    /* first data frame, then our two while the radio is busy with it */
+    CHECK_EQ(w.n_usb_writes, 3);
+    CHECK_EQ(w.usb_writes[0], n);
+    CHECK_EQ(w.usb_writes[1], 7);
+    CHECK_EQ(bridge_tx_pending(&b), 1);
+    w.now += bridge_airtime_ms(n, 270) + 400;
+    aux_budget = 5;
+    bridge_poll(&b);                    /* the due phone frame wins */
+    CHECK_EQ(w.usb_writes[3], n);
+    check_usb_stream_is_whole_frames();
+}
+
+static void aux_waits_for_the_usb_link(void)
+{
+    setup_aux(false);
+    bridge_set_usb_open(&b, false);
+    aux_budget = 5;
+    drain();
+    CHECK_EQ(w.n_usb_writes, 0);
+    CHECK_EQ(aux_asked, 0);             /* not even asked: nothing wasted */
+    bridge_set_usb_open(&b, true);
+    w.usb_fail = 1;                     /* one failed write is not retried */
+    CHECK(!bridge_poll(&b));
+    drain();
+    CHECK_EQ(w.n_usb_writes, 4);
+    CHECK_EQ(b.stats.usb_tx_errors, 1);
+}
+
 /* ---- backlog ------------------------------------------------------------ */
 
 static void backlog_replays_in_order_then_goes_live(void)
@@ -543,6 +672,10 @@ int main(void)
     RUN(worst_case_frames_fit_both_ways);
     RUN(garbage_from_phone_is_not_forwarded);
     RUN(disconnect_resets_partial_phone_frame);
+    RUN(aux_frames_go_out_when_idle);
+    RUN(aux_never_lands_inside_a_phone_frame);
+    RUN(aux_fills_the_pacing_gap_and_phone_frames_come_first);
+    RUN(aux_waits_for_the_usb_link);
     RUN(backlog_replays_in_order_then_goes_live);
     RUN(backlog_drops_frames_past_the_age_limit);
     RUN(backlog_age_survives_clock_wrap);

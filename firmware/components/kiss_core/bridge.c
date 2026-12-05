@@ -342,14 +342,35 @@ static void pop_frame(bridge_t *b, uint16_t len)
     b->usb_tx_failures = 0;
 }
 
+/* One of the bridge's own frames, when nothing from the phone is due. */
+static bool pump_aux(bridge_t *b)
+{
+    if (b->ops.aux_frame == NULL) {
+        return false;
+    }
+    uint8_t wire[BRIDGE_AUX_MAX];
+    size_t n = b->ops.aux_frame(b->ops.ctx, wire, sizeof wire);
+    if (n == 0 || n > sizeof wire) {
+        return false;
+    }
+    if (b->ops.usb_tx(b->ops.ctx, wire, n) != 0) {
+        b->stats.usb_tx_errors++;
+        return false;               /* stale by the next second anyway */
+    }
+    b->stats.aux_frames_to_radio++;
+    return true;
+}
+
 static bool pump_to_radio(bridge_t *b)
 {
-    if (txq_count(b) == 0 || !atomic_load(&b->usb_open)) {
+    if (!atomic_load(&b->usb_open)) {
         return false; /* frames wait while the USB link recovers */
     }
     uint32_t t = now(b);
-    if (!reached(t, b->next_tx_ms)) {
-        return false;
+    if (txq_count(b) == 0 || !reached(t, b->next_tx_ms)) {
+        /* Nothing from the phone is due (none queued, or the radio is
+         * still busy with the last data frame): room for our own. */
+        return pump_aux(b);
     }
 
     unsigned tail = atomic_load(&b->txq_tail);

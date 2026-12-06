@@ -77,7 +77,7 @@ menu "Quansheng BT KISS bridge"
 
     config QBK_WIFI_AP_SSID
         string "Access point name"
-        default "W2ASM-ACARS"
+        default "W2ASM-TNC"
         depends on QBK_ACARS
 
     config QBK_WIFI_AP_PASSWORD

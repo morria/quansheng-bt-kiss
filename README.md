@@ -123,7 +123,7 @@ radio goes through UV Studio.
   ignored by KISS, so there is no mode switch: run KISS TNC or ACARS RX on
   the radio and the bridge follows.
 - The last 32 messages are kept in RAM.
-- **Wi-Fi:** access point `W2ASM-ACARS` (open by default; set
+- **Wi-Fi:** access point `W2ASM-TNC` (open by default; set
   `QBK_WIFI_AP_PASSWORD` for WPA2). Join it and open `http://192.168.4.1/`.
   The page polls every 2 s, newest on top, with a filter box. Optional:
   `QBK_WIFI_STA_SSID` also joins your home network; the address it gets is

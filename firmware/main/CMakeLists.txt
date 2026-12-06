@@ -5,5 +5,6 @@ idf_component_register(
     REQUIRES kiss_core
     PRIV_REQUIRES usb bt nvs_flash esp_timer esp_adc driver esp_system
                   esp_wifi esp_netif esp_event esp_http_server lwip
+                  esp_app_format
     EMBED_TXTFILES "web/index.html"
 )

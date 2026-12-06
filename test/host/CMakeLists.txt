@@ -8,7 +8,7 @@ set(CORE ${CMAKE_CURRENT_SOURCE_DIR}/../../firmware/components/kiss_core)
 
 add_library(kiss_core STATIC
     ${CORE}/kiss.c ${CORE}/ring_buf.c ${CORE}/chunker.c ${CORE}/bridge.c
-    ${CORE}/acars.c ${CORE}/nmea_build.c)
+    ${CORE}/acars.c ${CORE}/nmea_build.c ${CORE}/textcmd.c)
 target_include_directories(kiss_core PUBLIC ${CORE}/include)
 
 option(SANITIZE "Build with ASan + UBSan" ON)
@@ -19,7 +19,8 @@ if(SANITIZE)
 endif()
 
 enable_testing()
-foreach(t test_kiss test_ring_buf test_chunker test_bridge test_acars test_nmea)
+foreach(t test_kiss test_ring_buf test_chunker test_bridge test_acars test_nmea
+        test_textcmd)
     add_executable(${t} ${t}.c)
     target_link_libraries(${t} kiss_core)
     add_test(NAME ${t} COMMAND ${t})

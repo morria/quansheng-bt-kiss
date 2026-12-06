@@ -187,6 +187,65 @@ HTTP: `GET /api/timepos`, `POST /api/time?ms=<Unix ms>`,
 
 Built and host tested; not yet run against a DM-1701.
 
+### Commands over Bluetooth
+
+An app can do the same without the web page, on the Nordic UART service
+(`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`): write text lines to
+`6E400002-…`, subscribe to `6E400003-…` for the replies. One command per
+line, ended by CR or LF, at most 96 characters; command words in either
+case. A line may be split across writes.
+
+| Command | Effect |
+|---|---|
+| `SET <unix ms> <lat> <lon> <alt m>` | Set the clock, store the position, turn the feed on. Decimal degrees, north and east positive; metres above sea level. E.g. `SET 1796470238000 51.4779 -0.0015 46` |
+| `FEED on` / `FEED off` | Start or stop feeding the radio. The clock and the stored position are kept. |
+| `CLEAR` | Erase the stored position (feeding stops). |
+| `STATUS` | Report state only. |
+
+Every command that worked answers with the same state line, so an app needs
+one parser:
+
+```
+OK clock=phone age=3 utc=1796470241 pos=set feed=on radio=fed feeding=1 sent=6 usb=1fc9:0094 kiss=0 rx=0 tx=6 batt=? mv=0 up=412 fw=6eeeee0
+```
+
+| Field | Meaning |
+|---|---|
+| `clock` | `unset`, `phone` or `sntp`: where the clock was last set from |
+| `age` | seconds since the clock was set |
+| `utc` | the bridge's idea of now, Unix seconds; 0 while unset |
+| `pos` | `set` or `unset`. The coordinates themselves are not reported |
+| `feed` | the setting, `on` or `off` |
+| `radio` | `none` (nothing on USB), `fed` (a radio that takes the feed) or `other` |
+| `feeding` | 1 while sentences are going to the radio |
+| `sent` | sentences handed to the radio since boot |
+| `usb` | vendor:product of the attached radio, `0000:0000` for none |
+| `kiss` | 1 while a KISS app is subscribed |
+| `rx`, `tx` | KISS frames from the radio and to the radio since boot |
+| `batt`, `mv` | battery percent and millivolts; `batt=? mv=0` unless `QBK_BATTERY_ADC` is on, which needs an added divider (the XIAO has no battery sense pin) |
+| `up` | seconds since boot |
+| `fw` | firmware version |
+
+A command that failed answers `ERR <reason>` and changes nothing, e.g.
+`ERR bad latitude (-90 to 90)`, `ERR bad time (Unix milliseconds)` (seconds
+instead of milliseconds is the usual cause), `ERR unknown command`,
+`ERR line too long`.
+
+- Replies are sent between ACARS lines on the same characteristic, never
+  inside one. Lines starting `OK ` or `ERR ` are replies; anything else is
+  an ACARS line.
+- A command is carried out even if the app has not subscribed; it then gets
+  no reply.
+- The clock is lost at power-off (no battery-backed clock): send `SET` again
+  after each power cycle. The position and the feed setting are kept.
+- With `QBK_BLE_REQUIRE_ENCRYPTION` the commands need the same paired link
+  as the KISS characteristics. Without it, anyone in Bluetooth range can
+  send them.
+- The service exists only with `QBK_ACARS` on (the default).
+
+The parser is `kiss_core/textcmd.c`, host tested. Built; not yet run on the
+board or against a DM-1701.
+
 ## Build
 
 ### Host tests (Mac, no hardware)

@@ -59,6 +59,7 @@ static struct {
     uint16_t h_batt;
     uint16_t h_nus_tx;
     volatile bool nus_subscribed;
+    ble_link_text_rx_cb text_rx;
     uint8_t own_addr_type;
     uint8_t battery;
 } s = { .conn = BLE_HS_CONN_HANDLE_NONE, .battery = 100 };
@@ -107,11 +108,25 @@ static int kiss_access(uint16_t conn, uint16_t attr,
 static int nus_access(uint16_t conn, uint16_t attr,
                       struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
-    (void)conn;
     (void)attr;
-    (void)ctxt;
     (void)arg;
-    return 0; /* receive-only service: accept and drop writes */
+    if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
+        return 0;
+    }
+    /* Commands change the clock and the stored position: hold them to the
+     * same link policy as the KISS characteristics. */
+    if (!link_allowed(conn)) {
+        return BLE_ATT_ERR_INSUFFICIENT_ENC;
+    }
+    if (s.text_rx != NULL) {
+        for (struct os_mbuf *om = ctxt->om; om != NULL;
+             om = SLIST_NEXT(om, om_next)) {
+            if (om->om_len > 0) {
+                s.text_rx(om->om_data, om->om_len);
+            }
+        }
+    }
+    return 0;
 }
 #endif
 
@@ -226,6 +241,9 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                  event->disconnect.reason);
         s.conn = BLE_HS_CONN_HANDLE_NONE;
         s.nus_subscribed = false;
+        if (s.text_rx != NULL) {
+            s.text_rx(NULL, 0); /* drop a half-received command line */
+        }
         bridge_set_ble_connected(s.bridge, false);
         advertise();
         break;
@@ -347,6 +365,11 @@ int ble_link_op_notify(void *ctx, const uint8_t *data, size_t len)
         return -1; /* out of mbufs: the bridge keeps the bytes and retries */
     }
     return ble_gatts_notify_custom(conn, s.h_rx, om) == 0 ? 0 : -1;
+}
+
+void ble_link_set_text_rx(ble_link_text_rx_cb cb)
+{
+    s.text_rx = cb;
 }
 
 bool ble_link_text_subscribed(void)
